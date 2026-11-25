@@ -74,7 +74,19 @@ export const getStoredPosts = (): WpPost[] => {
 export const saveLiveArticlesCache = (posts: WpPost[]): void => {
   if (typeof window === 'undefined' || !Array.isArray(posts)) return;
   try {
-    const realPosts = posts.filter(p => isPostPublished(p) && !p.id?.startsWith('wp-'));
+    const existing = getStoredPosts();
+    const existingById = new Map(existing.map(p => [p.id, p]));
+    const realPosts = posts
+      .filter(p => isPostPublished(p) && !p.id?.startsWith('wp-'))
+      .map(p => {
+        const prev = existingById.get(p.id);
+        const incomingIsPlaceholder = !p.blocks || p.blocks.length === 0 || (p.blocks.length === 1 && p.blocks[0].id === 'b-default-1');
+        const prevHasBody = prev && prev.blocks && prev.blocks.length > 0 && prev.blocks[0].id !== 'b-default-1' && Boolean(prev.content);
+        if (incomingIsPlaceholder && prevHasBody && prev.updatedAt && p.updatedAt && prev.updatedAt === p.updatedAt) {
+          return { ...p, blocks: prev.blocks, content: prev.content };
+        }
+        return p;
+      });
     if (realPosts.length > 0) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(realPosts));
     }

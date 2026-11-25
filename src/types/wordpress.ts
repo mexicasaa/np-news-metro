@@ -55,6 +55,7 @@ export interface GutenbergBlock {
   level?: 2 | 3;
   content?: string;
   items?: string[];
+  ordered?: boolean;
   author?: string;
   citation?: string;
   imageUrl?: string;

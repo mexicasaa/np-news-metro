@@ -18,7 +18,7 @@ import { AdminLoginModal } from './components/admin/AdminLoginModal';
 import { WpPost, WpVideo, WpGallery } from './types/wordpress';
 import { mockVideos, mockGalleries } from './data/mockWpData';
 import { getStoredPosts, savePublishedPost, popRefreshSession, clearAutoSaveSession, getStoredVideos, isPostPublished, removeStoredDraft } from './utils/newsStorage';
-import { getPublishedArticles, getEditorialArticles, getArticleBySlug, saveArticle, deleteArticle, getDeletedArticles, restoreDeletedArticle, permanentDeleteArticle, DeletedArticle, mapDbToWpPost } from './services/articleService';
+import { getPublishedArticles, getEditorialArticles, getArticleBySlug, saveArticle, deleteArticle, getDeletedArticles, restoreDeletedArticle, permanentDeleteArticle, DeletedArticle, mapDbToWpPost, invalidateArticleClientCache, markContentUpdated } from './services/articleService';
 import { getCurrentUserProfile, getProfilesList, ensureAuthenticatedSession, signOut as authSignOut } from './services/authService';
 import { getVideos } from './services/taxonomyService';
 import { getVideoBySlug, getPublishedVideos } from './services/videoService';
@@ -494,7 +494,7 @@ function AppContent() {
       const isPreviewMode = typeof window !== 'undefined' && (window.location.search.includes('preview=true') || window.location.hash.includes('preview'));
       const allowDraft = isAuthAdmin || isPreviewMode;
 
-      getArticleBySlug(candidateSlug, allowDraft).then((directPost) => {
+      getArticleBySlug(candidateSlug, allowDraft, true).then((directPost) => {
         if (directPost && (allowDraft || isPostPublished(directPost))) {
           setSelectedPost(directPost);
           const tpl = directPost.isBreaking ? 'article-breaking' : (directPost.isOpinion ? 'article-opinion' : 'article-standard');
@@ -716,7 +716,7 @@ function AppContent() {
 
         if (shouldFetchHomepageArticles) {
           const [publicPosts, liveVideos] = await Promise.all([
-            getPublishedArticles(),
+            getPublishedArticles(true),
             getPublishedVideos().catch(() => []),
           ]);
           if (isMounted) {
@@ -761,9 +761,19 @@ function AppContent() {
         feedChannel.onmessage = async (event) => {
           if (event.data?.type === 'NEWS_PUBLISHED') {
             try {
+              invalidateArticleClientCache();
+              markContentUpdated();
               const fresh = await (isAdmin ? getEditorialArticles('all') : getPublishedArticles(true));
               if (fresh && fresh.length > 0) {
                 setPosts(fresh);
+              }
+              if (event.data?.slug) {
+                const updatedSingle = await getArticleBySlug(event.data.slug, false, true);
+                if (updatedSingle) {
+                  setSelectedPost((prev) =>
+                    prev && (prev.id === updatedSingle.id || prev.slug === updatedSingle.slug) ? updatedSingle : prev
+                  );
+                }
               }
             } catch (e) {}
           } else if (event.data?.type === 'VIDEOS_UPDATED') {
@@ -880,6 +890,19 @@ function AppContent() {
             });
 
             if (hasCountChange || hasNewLead || hasModified) {
+              // If user is currently reading an article that was just updated, fetch its fresh body too
+              setSelectedPost((currentSel) => {
+                if (!currentSel?.slug) return currentSel;
+                const match = fresh.find((f) => f.id === currentSel.id || (f.slug && currentSel.slug === f.slug));
+                if (match && (match.updatedAt !== currentSel.updatedAt || match.title !== currentSel.title)) {
+                  getArticleBySlug(currentSel.slug, false, true, match.updatedAt).then((updatedFull) => {
+                    if (updatedFull && isSubscribed) {
+                      setSelectedPost(updatedFull);
+                    }
+                  }).catch(() => {});
+                }
+                return currentSel;
+              });
               return fresh;
             }
 
@@ -1072,10 +1095,11 @@ function AppContent() {
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    // If clicked from a lightweight card without full content blocks, load full article on-demand from CDN cache
+    // Always ensure full fresh article body is fetched when needed or when updatedAt may differ
     const hasOnlyPlaceholder = !post.blocks || post.blocks.length === 0 || (post.blocks.length === 1 && post.blocks[0].id === 'b-default-1') || !(post as any).content;
-    if (hasOnlyPlaceholder) {
-      getArticleBySlug(post.slug).then((fullPost) => {
+    const isAuthAdmin = typeof window !== 'undefined' && (localStorage.getItem('np_news_admin_auth') === 'true' || sessionStorage.getItem('np_news_admin_auth') === 'true');
+    if (post.slug) {
+      getArticleBySlug(post.slug, isAuthAdmin && !isPostPublished(post), hasOnlyPlaceholder, post.updatedAt).then((fullPost) => {
         if (fullPost) {
           setSelectedPost(fullPost);
           setPosts(prev => prev.map(p => p.id === fullPost.id ? fullPost : p));
@@ -1312,9 +1336,8 @@ function AppContent() {
     clearAutoSaveSession();
 
     let fullPost = post;
-    const hasOnlyPlaceholderBlocks = !post.blocks || post.blocks.length === 0 || (post.blocks.length === 1 && post.blocks[0].id === 'b-default-1') || !(post as any).content;
     const lookupKey = post.slug || post.id;
-    if (lookupKey && hasOnlyPlaceholderBlocks) {
+    if (lookupKey) {
       try {
         const detail = await getArticleBySlug(lookupKey, true, true);
         if (detail && (detail.blocks?.length || detail.content)) {
@@ -1496,13 +1519,17 @@ function AppContent() {
             { id: 'b1', type: 'paragraph' as const, content: mergedContent || postData.dek || 'Latest dispatch from newsroom.' }
           ];
 
+    const isPublishingFromDraft = !activeEditingPost || (activeEditingPost.status !== 'published' && activeEditingPost.editorialStatus !== 'published');
+    const dekChanged = activeEditingPost && postData.dek !== activeEditingPost.dek;
+
     const fullPost: WpPost = {
       ...(activeEditingPost || {}),
       ...postData,
       id: newPostId,
       title: postData.title || activeEditingPost?.title || 'Untitled News Story',
-      titleHi: postData.titleHi || activeEditingPost?.titleHi || postData.title || '',
-      dek: postData.dek || activeEditingPost?.dek || '',
+      titleHi: postData.titleHi || postData.title || activeEditingPost?.titleHi || '',
+      dek: postData.dek !== undefined ? postData.dek : (activeEditingPost?.dek || ''),
+      dekHi: dekChanged ? postData.dekHi : (postData.dekHi ?? activeEditingPost?.dekHi),
       content: mergedContent,
       blocks: mergedBlocks,
       category: (postData.category || activeEditingPost?.category || 'india') as any,
@@ -1522,7 +1549,7 @@ function AppContent() {
       viewsCount: postData.viewsCount ?? activeEditingPost?.viewsCount ?? 140,
       commentCount: postData.commentCount ?? activeEditingPost?.commentCount ?? 0,
       sharesCount: postData.sharesCount ?? activeEditingPost?.sharesCount ?? 12,
-      isLead: postData.isLead !== undefined ? postData.isLead : (activeEditingPost?.isLead ?? true),
+      isLead: isPublishingFromDraft ? true : (postData.isLead !== undefined ? postData.isLead : (activeEditingPost?.isLead ?? true)),
       isFeatured: postData.isFeatured !== undefined ? postData.isFeatured : (activeEditingPost?.isFeatured ?? true),
       isBreaking: postData.isBreaking !== undefined ? postData.isBreaking : (activeEditingPost?.isBreaking ?? false),
       isOpinion: postData.isOpinion !== undefined ? postData.isOpinion : (activeEditingPost?.isOpinion ?? false),
@@ -1544,7 +1571,7 @@ function AppContent() {
         isUUID(targetOldId) || 
         posts.some(p => p.id === newPostId || (targetOldSlug && p.slug === targetOldSlug))
       );
-      const { post: savedDbPost, error: dbError } = await saveArticle({ ...fullPost, isEdit: isEditingExisting }, 'published');
+      const { post: savedDbPost, error: dbError, requiresAuth } = await saveArticle({ ...fullPost, isEdit: isEditingExisting }, 'published');
 
       if (dbError || !savedDbPost) {
         setCurrentOperation(prev => prev ? {
@@ -1553,10 +1580,18 @@ function AppContent() {
           completedAt: new Date().toLocaleTimeString() + ' IST',
           steps: prev.steps.map((s, idx) => idx === 7 ? { ...s, status: 'failed' as const, message: dbError || 'Database write rejected' } : s)
         } : null);
-        alert(`Database publication failed: ${dbError || 'Unknown error'}`);
+        if (requiresAuth) {
+          setPublishOrchestratorOpen(false);
+          setPendingAdminSection(adminSection);
+          setAdminLoginModalOpen(true);
+        } else {
+          alert(`Database publication failed: ${dbError || 'Unknown error'}`);
+        }
         return;
       }
 
+      markContentUpdated();
+      invalidateArticleClientCache();
       savePublishedPost(savedDbPost);
       removeStoredDraft(savedDbPost.id, savedDbPost.title);
       if (savedDbPost.slug) removeStoredDraft(savedDbPost.slug, savedDbPost.title);
@@ -2092,11 +2127,22 @@ function AppContent() {
                 };
 
                 const isAuto = Boolean(options?.isAutoSave ?? options?.silent);
-                const { post, error } = await saveArticle({
+                const { post, error, requiresAuth } = await saveArticle({
                   ...fullPost,
                   isEdit: isEditingExisting,
                   isAutoSave: isAuto,
                 }, 'draft');
+
+                if (error && !options?.silent) {
+                  if (requiresAuth) {
+                    setPendingAdminSection(adminSection);
+                    setAdminLoginModalOpen(true);
+                  } else {
+                    alert(`Draft save failed: ${error}`);
+                  }
+                  return undefined;
+                }
+
                 const finalDraftPost = post || { ...fullPost, editorialStatus: 'draft' as EditorialStatus, status: 'draft' };
 
                 setActiveEditingPost(finalDraftPost);
@@ -2562,8 +2608,10 @@ function AppContent() {
             }}
             onViewHomepage={() => {
               setPublishOrchestratorOpen(false);
-              setCurrentTemplate('homepage');
-              setViewMode('public');
+              handleNavigateHome();
+              getPublishedArticles(true).then((hp) => {
+                if (hp && hp.length > 0) setPosts(hp);
+              }).catch(() => {});
             }}
             onRetryStep={(stepNum) => {
               if (currentOperation) {

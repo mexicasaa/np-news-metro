@@ -6,17 +6,19 @@ interface PullQuoteProps {
   content: string;
   author?: string;
   citation?: string;
+  alignClass?: string;
 }
 
 export const PullQuote: React.FC<PullQuoteProps> = ({
   content,
   author,
   citation,
+  alignClass = '',
 }) => {
   return (
     <figure className="my-8 py-6 px-6 sm:px-8 border-y-2 border-primary/20 bg-surface-lowest rounded-sm relative">
       <Quote className="w-8 h-8 text-secondary/30 absolute top-3 left-3 -scale-x-100" />
-      <blockquote className="font-serif text-xl sm:text-2xl text-primary font-medium italic leading-snug pl-4 mb-3">
+      <blockquote className={`font-serif text-xl sm:text-2xl text-primary font-medium italic leading-snug pl-4 mb-3 whitespace-pre-wrap ${alignClass}`}>
         “{renderInlineMarkdown(content)}”
       </blockquote>
       {(author || citation) && (

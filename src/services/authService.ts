@@ -78,10 +78,15 @@ export const DEFAULT_ADMIN_USER: UserProfile = {
 export const ensureAuthenticatedSession = async (): Promise<string | null> => {
   try {
     const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user && session?.access_token) {
+    const expiresAt = session?.expires_at ? session.expires_at * 1000 : 0;
+    if (session?.user && session?.access_token && (!expiresAt || expiresAt - Date.now() > 60000)) {
       return session.user.id;
     }
-    return null;
+    const { data: refreshData } = await supabase.auth.refreshSession();
+    if (refreshData?.session?.user && refreshData?.session?.access_token) {
+      return refreshData.session.user.id;
+    }
+    return session?.user?.id || null;
   } catch (err) {
     console.error('Error ensuring authenticated session:', err);
     return null;

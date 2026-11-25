@@ -11,14 +11,14 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   realtime: { createClient: () => null }
 });
 
-// In-memory warm container cache
+// In-memory warm container cache (short TTL so newly published/updated stories propagate rapidly)
 const warmCache = new Map();
 const CACHE_TTL = {
-  homepage: 30 * 1000,     // 30s in-memory
-  latest: 30 * 1000,       // 30s in-memory
-  category: 60 * 1000,     // 60s in-memory
-  article: 5 * 60 * 1000,  // 5m in-memory
-  search: 60 * 1000,       // 60s in-memory
+  homepage: 10 * 1000,     // 10s in-memory
+  latest: 10 * 1000,       // 10s in-memory
+  category: 15 * 1000,     // 15s in-memory
+  article: 15 * 1000,      // 15s in-memory
+  search: 30 * 1000,       // 30s in-memory
 };
 
 function getFromWarmCache(key, ttlMs) {
@@ -227,27 +227,60 @@ export default async function handler(req, res) {
       try {
         const title = postData.title?.trim() || 'Untitled News Story';
         const categoryId = postData.categoryId || postData.category_id || (postData.category && CATEGORY_SLUG_TO_ID[postData.category]) || '11111111-1111-1111-1111-111111110001';
-        const contentText = Array.isArray(postData.blocks) && postData.blocks.length > 0
-          ? postData.blocks.map(b => b.content || '').join('\n\n')
+        const blocksContentFallback = Array.isArray(postData.blocks) && postData.blocks.length > 0
+          ? postData.blocks.map(b => {
+              if (b.type === 'image') return `![${b.imageCaption || 'Image'}](${b.imageUrl || ''})`;
+              if (b.type === 'heading') {
+                const c = (b.content || '').trim();
+                return /^<h[1-6][\s>]/i.test(c) ? c : (b.level === 3 ? `### ${c}` : `## ${c}`);
+              }
+              if (b.type === 'pullquote') {
+                const c = (b.content || '').trim();
+                return /^<blockquote[\s>]/i.test(c) ? c : `> "${c.replace(/^["']|["']$/g, '')}"`;
+              }
+              if (b.type === 'list' && Array.isArray(b.items)) {
+                return b.items.map((it, idx) => (b.ordered ? `${idx + 1}. ${it}` : `- ${it}`)).join('\n');
+              }
+              return b.content || '';
+            }).filter(Boolean).join('\n\n')
           : postData.dek || '';
+        const contentText = typeof postData.content === 'string' && postData.content.trim()
+          ? postData.content
+          : blocksContentFallback;
 
         const readTimeMinutes = postData.readTime 
           ? parseInt(String(postData.readTime).replace(/[^\d]/g, ''), 10) || 3 
           : 3;
 
+        const isEdit = Boolean(postData.isEdit);
         let existingId = null;
         if (postData.id && isValidUUID(postData.id)) {
           existingId = postData.id;
-        } else if (targetStatus === 'published') {
-          const { data: draftMatches } = await writeDb
-            .from('articles')
-            .select('id')
-            .eq('title', title)
-            .eq('status', 'draft')
-            .order('created_at', { ascending: false })
-            .limit(1);
-          if (draftMatches && draftMatches.length > 0) {
-            existingId = draftMatches[0].id;
+        } else {
+          if (postData.slug && postData.slug !== 'auto-draft') {
+            let slugQ = writeDb
+              .from('articles')
+              .select('id, status')
+              .eq('slug', postData.slug.trim());
+            if (!isEdit) {
+              slugQ = slugQ.eq('status', 'draft');
+            }
+            const { data: slugMatches } = await slugQ.limit(1);
+            if (slugMatches && slugMatches.length > 0) {
+              existingId = slugMatches[0].id;
+            }
+          }
+          if (!existingId && targetStatus === 'published' && title) {
+            const { data: draftMatches } = await writeDb
+              .from('articles')
+              .select('id')
+              .eq('title', title)
+              .eq('status', 'draft')
+              .order('created_at', { ascending: false })
+              .limit(1);
+            if (draftMatches && draftMatches.length > 0) {
+              existingId = draftMatches[0].id;
+            }
           }
         }
 
@@ -275,13 +308,16 @@ export default async function handler(req, res) {
         const authorRole = postData.customAuthor?.role || postData.authorRole || 'Staff Reporter';
         const authorAvatar = postData.customAuthor?.avatar || postData.authorAvatar || null;
         const authorBio = postData.customAuthor?.bio || postData.authorBio || null;
+        const safeAuthorId = isValidUUID(postData.authorId)
+          ? postData.authorId
+          : (authResult.user?.id && isValidUUID(authResult.user.id) ? authResult.user.id : '04ad79d9-d871-4099-a633-bcb7a1e35055');
 
         const dbPayload = {
           title,
           title_hi: postData.titleHi || title,
           slug: candidateSlug,
           excerpt: postData.dek || null,
-          dek_hi: postData.dekHi || null,
+          dek_hi: postData.dekHi !== undefined ? postData.dekHi : null,
           content: contentText,
           category_id: categoryId,
           status: targetStatus,
@@ -296,7 +332,7 @@ export default async function handler(req, res) {
           is_sponsored: !!postData.isSponsored,
           sponsor_name: postData.sponsorName || null,
           location: postData.location || 'New Delhi',
-          author_id: postData.authorId || '04ad79d9-d871-4099-a633-bcb7a1e35055',
+          author_id: safeAuthorId,
           author_name: authorName,
           author_role: authorRole,
           author_avatar: authorAvatar,
@@ -314,15 +350,20 @@ export default async function handler(req, res) {
         };
 
         const SAVE_RETURN_FIELDS = `
-          id, slug, title, title_hi, excerpt, dek_hi, category_id,
+          id, slug, title, title_hi, excerpt, dek_hi, content, blocks, key_takeaways, category_id,
           categories (id, name, slug),
+          author_id, author_name, author_role, author_avatar,
           status, updated_at, published_at, featured_image_url,
+          is_breaking_news, is_lead, is_featured, is_opinion, is_sponsored, sponsor_name,
+          reading_time_minutes, view_count, location, image_credit, featured_image_alt, featured_image_caption,
+          custom_author, seo_title, meta_description,
           article_tags (
             tags (id, name, slug)
           )
         `;
 
         let resultArticle = null;
+        let writeErr = null;
         if (existingId) {
           const { data, error } = await writeDb
             .from('articles')
@@ -330,16 +371,54 @@ export default async function handler(req, res) {
             .eq('id', existingId)
             .select(SAVE_RETURN_FIELDS)
             .single();
-          if (error) return res.status(500).json({ error: `Update error: ${error.message}` });
-          resultArticle = data;
+          if (error) {
+            if (error.code === 'PGRST116') {
+              if (!authResult.user) {
+                writeErr = { code: '42501', message: 'row-level security policy violation' };
+              } else {
+                const { data: stillExists } = await writeDb
+                  .from('articles')
+                  .select('id')
+                  .eq('id', existingId)
+                  .maybeSingle();
+                if (!stillExists) {
+                  existingId = null;
+                  const { data: insertedData, error: insertErr } = await writeDb
+                    .from('articles')
+                    .insert(dbPayload)
+                    .select(SAVE_RETURN_FIELDS)
+                    .single();
+                  if (insertErr) writeErr = insertErr;
+                  else resultArticle = insertedData;
+                } else {
+                  writeErr = { code: '42501', message: 'row-level security policy violation' };
+                }
+              }
+            } else {
+              writeErr = error;
+            }
+          } else {
+            resultArticle = data;
+          }
         } else {
           const { data, error } = await writeDb
             .from('articles')
             .insert(dbPayload)
             .select(SAVE_RETURN_FIELDS)
             .single();
-          if (error) return res.status(500).json({ error: `Insert error: ${error.message}` });
-          resultArticle = data;
+          if (error) writeErr = error;
+          else resultArticle = data;
+        }
+
+        if (writeErr) {
+          const isAuthErr = writeErr.code === '42501' || /row-level security|JWT|unauthorized|permission/i.test(writeErr.message || '');
+          if (isAuthErr) {
+            return res.status(401).json({
+              error: 'Session expired or unauthorized. Please sign in again to save or publish.',
+              requiresAuth: true,
+            });
+          }
+          return res.status(500).json({ error: `${existingId ? 'Update' : 'Insert'} error: ${writeErr.message}` });
         }
 
         // Record revision ONLY when published or manual edit, never on background auto-save
@@ -364,14 +443,19 @@ export default async function handler(req, res) {
           } catch (e) {}
         }
 
-        // Invalidate warm cache & Cloudflare Edge
+        // Invalidate warm cache & Cloudflare Edge (wait briefly so purge fires before container pauses)
         invalidateWarmCache();
-        purgeCloudflareEdge(resultArticle.slug, postData.category);
+        await Promise.race([
+          purgeCloudflareEdge(resultArticle.slug, postData.category),
+          new Promise((resolve) => setTimeout(resolve, 1200)),
+        ]);
 
         const fullPostResult = {
           ...dbPayload,
           ...resultArticle,
-          blocks: postData.blocks || [],
+          blocks: postData.blocks && postData.blocks.length > 0 ? postData.blocks : (resultArticle.blocks || []),
+          content: contentText || resultArticle.content,
+          tags: Array.isArray(postData.tags) ? postData.tags : undefined,
         };
 
         return res.status(200).json({ post: fullPostResult, success: true });
@@ -381,6 +465,12 @@ export default async function handler(req, res) {
     }
 
     // DELETE OPERATION: Archive to deleted_articles & Remove from articles
+    if (!authResult.user) {
+      return res.status(401).json({
+        error: 'Authentication required to delete articles.',
+        requiresAuth: true,
+      });
+    }
     const idOrSlug = req.query?.id || req.query?.slug;
     if (!idOrSlug) return res.status(400).json({ error: 'id or slug is required' });
 
@@ -395,6 +485,16 @@ export default async function handler(req, res) {
       }
 
       const article = rows[0];
+
+      // Delete from articles first so RLS/permissions are verified before archiving or purging
+      const { error: delErr } = await writeDb.from('articles').delete().eq('id', article.id);
+      if (delErr) {
+        const isAuthErr = delErr.code === '42501' || /row-level security|JWT|unauthorized|permission/i.test(delErr.message || '');
+        if (isAuthErr) {
+          return res.status(401).json({ error: 'Session expired or unauthorized to delete articles.', requiresAuth: true });
+        }
+        return res.status(500).json({ error: delErr.message || 'Delete failed' });
+      }
 
       // Archive to deleted_articles
       try {
@@ -412,11 +512,11 @@ export default async function handler(req, res) {
         });
       } catch (e) {}
 
-      // Delete from articles
-      await writeDb.from('articles').delete().eq('id', article.id);
-
       invalidateWarmCache();
-      purgeCloudflareEdge(article.slug, article.category_slug);
+      await Promise.race([
+        purgeCloudflareEdge(article.slug, article.category_slug),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]);
 
       return res.status(200).json({ success: true });
     } catch (err) {
@@ -434,10 +534,13 @@ export default async function handler(req, res) {
   const view = (req.query?.view || url.searchParams.get('view') || '').trim();
   const search = (req.query?.search || url.searchParams.get('search') || '').trim();
   const versionParam = (req.query?.v || url.searchParams.get('v') || '').trim();
+  const timestampParam = (req.query?._t || url.searchParams.get('_t') || '').trim();
   const page = Math.max(1, parseInt(req.query?.page || url.searchParams.get('page') || '1', 10));
   const limit = Math.min(50, Math.max(1, parseInt(req.query?.limit || url.searchParams.get('limit') || '20', 10)));
   const offset = (page - 1) * limit;
-  const bypassCache = !!versionParam || req.query?.fresh === 'true' || url.searchParams.get('fresh') === 'true';
+  const freshVal = String(req.query?.fresh || url.searchParams.get('fresh') || '').toLowerCase();
+  const isFreshRequest = freshVal === 'true' || freshVal === '1' || !!timestampParam;
+  const bypassCache = isFreshRequest || !!versionParam;
 
   try {
     // -------------------------------------------------------------
@@ -449,7 +552,7 @@ export default async function handler(req, res) {
         const cached = getFromWarmCache(cacheKey, CACHE_TTL.article);
         if (cached) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=3600, stale-while-revalidate=86400');
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=15, stale-while-revalidate=30');
           res.setHeader('X-Cache', 'WARM-HIT');
           return res.status(200).json(cached);
         }
@@ -467,6 +570,7 @@ export default async function handler(req, res) {
       }
 
       if (!data) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         return res.status(404).json({ error: 'Article not found' });
       }
 
@@ -474,11 +578,13 @@ export default async function handler(req, res) {
       setInWarmCache(cacheKey, responsePayload);
 
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      const cacheControl = bypassCache 
-        ? 'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
-        : 'public, max-age=60, s-maxage=3600, stale-while-revalidate=86400';
+      const cacheControl = isFreshRequest
+        ? 'no-store, no-cache, must-revalidate'
+        : versionParam
+          ? 'public, max-age=15, s-maxage=60, stale-while-revalidate=60'
+          : 'public, max-age=0, must-revalidate, s-maxage=15, stale-while-revalidate=30';
       res.setHeader('Cache-Control', cacheControl);
-      res.setHeader('X-Cache', 'MISS');
+      res.setHeader('X-Cache', isFreshRequest ? 'BYPASS' : 'MISS');
       return res.status(200).json(responsePayload);
     }
 
@@ -491,13 +597,16 @@ export default async function handler(req, res) {
         const cached = getFromWarmCache(cacheKey, CACHE_TTL.search);
         if (cached) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=15, stale-while-revalidate=30');
           res.setHeader('X-Cache', 'WARM-HIT');
           return res.status(200).json(cached);
         }
       }
 
-      const safeQ = search.replace(/[%_]/g, '');
+      const safeQ = search.replace(/[%_,().\\]/g, '').trim();
+      if (!safeQ) {
+        return res.status(200).json({ posts: [] });
+      }
       const { data, error } = await supabase
         .from('articles')
         .select(CARD_PROJECTION_FIELDS)
@@ -515,8 +624,8 @@ export default async function handler(req, res) {
       setInWarmCache(cacheKey, responsePayload);
 
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
-      res.setHeader('X-Cache', 'MISS');
+      res.setHeader('Cache-Control', isFreshRequest ? 'no-store, no-cache, must-revalidate' : 'public, max-age=0, must-revalidate, s-maxage=15, stale-while-revalidate=30');
+      res.setHeader('X-Cache', isFreshRequest ? 'BYPASS' : 'MISS');
       return res.status(200).json(responsePayload);
     }
 
@@ -529,7 +638,7 @@ export default async function handler(req, res) {
         const cached = getFromWarmCache(cacheKey, CACHE_TTL.category);
         if (cached) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=600, stale-while-revalidate=86400');
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=15, stale-while-revalidate=30');
           res.setHeader('X-Cache', 'WARM-HIT');
           return res.status(200).json(cached);
         }
@@ -641,8 +750,11 @@ export default async function handler(req, res) {
       } else if (isValidUUID(author)) {
         query = query.eq('author_id', author);
       } else {
-        const cleanAuthor = author.replace(/[%_]/g, '').replace(/^author-/, '').replace(/-/g, ' ').trim();
-        query = query.or(`author_name.ilike.%${cleanAuthor}%,author_name.ilike.%${author}%`);
+        const cleanRawAuthor = author.replace(/[%_,().\\]/g, '').trim();
+        const cleanAuthor = cleanRawAuthor.replace(/^author-/, '').replace(/-/g, ' ').trim();
+        if (cleanAuthor) {
+          query = query.or(`author_name.ilike.%${cleanAuthor}%,author_name.ilike.%${cleanRawAuthor}%`);
+        }
       }
 
       const { data, error } = await query
@@ -671,8 +783,8 @@ export default async function handler(req, res) {
       setInWarmCache(cacheKey, responsePayload);
 
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=600, stale-while-revalidate=86400');
-      res.setHeader('X-Cache', 'MISS');
+      res.setHeader('Cache-Control', isFreshRequest ? 'no-store, no-cache, must-revalidate' : 'public, max-age=0, must-revalidate, s-maxage=15, stale-while-revalidate=30');
+      res.setHeader('X-Cache', isFreshRequest ? 'BYPASS' : 'MISS');
       return res.status(200).json(responsePayload);
     }
 
@@ -685,7 +797,7 @@ export default async function handler(req, res) {
         const cached = getFromWarmCache(cacheKey, CACHE_TTL.category);
         if (cached) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=600, stale-while-revalidate=86400');
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=20');
           res.setHeader('X-Cache', 'WARM-HIT');
           return res.status(200).json(cached);
         }
@@ -719,35 +831,34 @@ export default async function handler(req, res) {
       setInWarmCache(cacheKey, responsePayload);
 
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=600, stale-while-revalidate=86400');
-      res.setHeader('X-Cache', 'MISS');
+      res.setHeader('Cache-Control', isFreshRequest ? 'no-store, no-cache, must-revalidate' : 'public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=20');
+      res.setHeader('X-Cache', isFreshRequest ? 'BYPASS' : 'MISS');
       return res.status(200).json(responsePayload);
     }
 
     // -------------------------------------------------------------
     // 4. HOMEPAGE BUNDLE (view === 'homepage' or default)
     // -------------------------------------------------------------
-    if (view === 'homepage' || (!slug && !category && !search && view !== 'latest')) {
+    if (view === 'homepage' || (!slug && !category && !search && view !== 'latest' && view !== 'all' && view !== 'editorial')) {
       const cacheKey = 'view:homepage';
       if (!bypassCache) {
         const cached = getFromWarmCache(cacheKey, CACHE_TTL.homepage);
         if (cached) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=300, stale-while-revalidate=86400');
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=20');
           res.setHeader('X-Cache', 'WARM-HIT');
           return res.status(200).json(cached);
         }
       }
 
-      // 1. Fetch top general lead and chronological articles
+      // 1. Fetch newest chronological articles FIRST so newly published/updated stories ALWAYS appear at the top
       const { data: generalData, error: generalError } = await supabase
         .from('articles')
         .select(CARD_PROJECTION_FIELDS)
         .eq('status', 'published')
         .not('published_at', 'is', null)
-        .order('is_lead', { ascending: false })
         .order('published_at', { ascending: false, nullsFirst: false })
-        .limit(45);
+        .limit(60);
 
       if (generalError) {
         return res.status(500).json({ error: generalError.message });
@@ -799,8 +910,8 @@ export default async function handler(req, res) {
       setInWarmCache(cacheKey, responsePayload);
 
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=300, stale-while-revalidate=86400');
-      res.setHeader('X-Cache', 'MISS');
+      res.setHeader('Cache-Control', isFreshRequest ? 'no-store, no-cache, must-revalidate' : 'public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=20');
+      res.setHeader('X-Cache', isFreshRequest ? 'BYPASS' : 'MISS');
       return res.status(200).json(responsePayload);
     }
 
@@ -813,7 +924,7 @@ export default async function handler(req, res) {
         const cached = getFromWarmCache(cacheKey, CACHE_TTL.latest);
         if (cached) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=300, stale-while-revalidate=86400');
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=20');
           res.setHeader('X-Cache', 'WARM-HIT');
           return res.status(200).json(cached);
         }
@@ -835,8 +946,8 @@ export default async function handler(req, res) {
       setInWarmCache(cacheKey, responsePayload);
 
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=300, stale-while-revalidate=86400');
-      res.setHeader('X-Cache', 'MISS');
+      res.setHeader('Cache-Control', isFreshRequest ? 'no-store, no-cache, must-revalidate' : 'public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=20');
+      res.setHeader('X-Cache', isFreshRequest ? 'BYPASS' : 'MISS');
       return res.status(200).json(responsePayload);
     }
 
@@ -859,7 +970,7 @@ export default async function handler(req, res) {
 
       let q = supabase
         .from('articles')
-        .select(CARD_PROJECTION_FIELDS)
+        .select(`${CARD_PROJECTION_FIELDS}, status, created_at`)
         .order('updated_at', { ascending: false });
 
       // Variable limit: apply only if explicitly provided and > 0, otherwise fetch whole list

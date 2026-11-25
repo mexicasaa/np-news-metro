@@ -35,16 +35,16 @@ export const LatestNewsTemplate: React.FC<LatestNewsTemplateProps> = ({
 
   const itemsPerPage = 10;
 
-  // Purpose-specific latest news pagination
+  // Purpose-specific latest news pagination (refreshes cleanly when posts update)
   React.useEffect(() => {
     let isMounted = true;
-    getLatestArticles(currentPage, itemsPerPage).then((res) => {
+    getLatestArticles(currentPage, itemsPerPage, true).then((res) => {
       if (isMounted && res && res.length > 0) {
         setLatestLivePosts(res);
       }
     }).catch(() => {});
     return () => { isMounted = false; };
-  }, [currentPage]);
+  }, [currentPage, externalPosts]);
 
   const allPosts = (latestLivePosts && latestLivePosts.length > 0
     ? latestLivePosts

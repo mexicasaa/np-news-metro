@@ -249,8 +249,32 @@ const cachedLatestArticles = new Map<string, { data: WpPost[]; timestamp: number
 const cachedAuthorArticles = new Map<string, { data: WpPost[]; timestamp: number }>();
 const cachedArticleBySlug = new Map<string, { data: WpPost; timestamp: number }>();
 
-const CLIENT_ARTICLE_TTL = 2 * 60 * 1000; // 2 minutes
-const CLIENT_SLUG_TTL = 5 * 60 * 1000;    // 5 minutes
+const CLIENT_ARTICLE_TTL = 30 * 1000; // 30 seconds
+const CLIENT_SLUG_TTL = 30 * 1000;    // 30 seconds
+const PUBLISH_TS_KEY = 'np_news_last_publish_ts';
+
+export const markContentUpdated = () => {
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(PUBLISH_TS_KEY, String(Date.now()));
+    }
+  } catch {}
+};
+
+export const getLastPublishTimestamp = (): number => {
+  try {
+    if (typeof window !== 'undefined') {
+      const val = Number(localStorage.getItem(PUBLISH_TS_KEY) || '0');
+      return isNaN(val) ? 0 : val;
+    }
+  } catch {}
+  return 0;
+};
+
+export const hasRecentPublishUpdate = (windowMs: number = 60 * 1000): boolean => {
+  const ts = getLastPublishTimestamp();
+  return ts > 0 && Date.now() - ts < windowMs;
+};
 
 export const invalidateArticleClientCache = () => {
   cachedHomepageArticles = null;
@@ -261,24 +285,25 @@ export const invalidateArticleClientCache = () => {
 };
 
 export const getPublishedArticles = async (forceRefresh: boolean = false): Promise<WpPost[]> => {
-  if (!forceRefresh && cachedHomepageArticles && Date.now() - cachedHomepageArticles.timestamp < CLIENT_ARTICLE_TTL) {
+  const shouldForce = forceRefresh || hasRecentPublishUpdate();
+  if (!shouldForce && cachedHomepageArticles && Date.now() - cachedHomepageArticles.timestamp < CLIENT_ARTICLE_TTL) {
     return cachedHomepageArticles.data;
   }
 
   // 1. Fetch from Edge-cached public API (Zero direct DB connection from browser)
   try {
     if (typeof window !== 'undefined') {
-      const url = forceRefresh ? `/api/articles?view=homepage&_t=${Date.now()}` : '/api/articles?view=homepage';
+      const url = shouldForce ? `/api/articles?view=homepage&fresh=true&_t=${Date.now()}` : '/api/articles?view=homepage';
       const res = await fetch(url, {
-        cache: forceRefresh ? 'no-cache' : 'default',
+        cache: shouldForce ? 'no-store' : 'default',
       });
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const json = await res.json();
         if (json?.posts && Array.isArray(json.posts) && json.posts.length > 0) {
           const livePosts = json.posts.map((row: any) => mapDbToWpPost(row)).filter(isPostPublished);
           if (livePosts.length > 0) {
             cachedHomepageArticles = { data: livePosts, timestamp: Date.now() };
-            // Save real live posts to localStorage for instant hydration on page reload
             saveLiveArticlesCache(livePosts);
             return livePosts;
           }
@@ -296,9 +321,8 @@ export const getPublishedArticles = async (forceRefresh: boolean = false): Promi
       .select(EDITORIAL_LIST_SELECT)
       .eq('status', 'published')
       .not('published_at', 'is', null)
-      .order('is_lead', { ascending: false })
       .order('published_at', { ascending: false, nullsFirst: false })
-      .limit(45);
+      .limit(60);
 
     if (dbData && dbData.length > 0) {
       const livePosts = dbData.map((row: any) => mapDbToWpPost(row)).filter(isPostPublished);
@@ -324,19 +348,23 @@ export const getPublishedArticles = async (forceRefresh: boolean = false): Promi
 export const getCategoryArticles = async (
   categorySlug: string,
   page: number = 1,
-  limit: number = 20
+  limit: number = 20,
+  forceRefresh: boolean = false
 ): Promise<WpPost[]> => {
+  const shouldForce = forceRefresh || hasRecentPublishUpdate();
   const cacheKey = `${categorySlug.toLowerCase()}:${page}:${limit}`;
   const cached = cachedCategoryArticles.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CLIENT_ARTICLE_TTL) {
+  if (!shouldForce && cached && Date.now() - cached.timestamp < CLIENT_ARTICLE_TTL) {
     return cached.data;
   }
 
   // Fetch from Edge-cached public API (Zero direct DB connection from browser)
   try {
     if (typeof window !== 'undefined') {
-      const res = await fetch(`/api/articles?category=${encodeURIComponent(categorySlug)}&page=${page}&limit=${limit}`);
-      if (res.ok) {
+      const url = `/api/articles?category=${encodeURIComponent(categorySlug)}&page=${page}&limit=${limit}${shouldForce ? `&fresh=true&_t=${Date.now()}` : ''}`;
+      const res = await fetch(url, { cache: shouldForce ? 'no-store' : 'default' });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const json = await res.json();
         if (json?.posts && Array.isArray(json.posts)) {
           const mapped = json.posts.map((row: any) => mapDbToWpPost(row)).filter(isPostPublished);
@@ -381,19 +409,23 @@ export const getCategoryArticles = async (
 
 export const getLatestArticles = async (
   page: number = 1,
-  limit: number = 20
+  limit: number = 20,
+  forceRefresh: boolean = false
 ): Promise<WpPost[]> => {
+  const shouldForce = forceRefresh || hasRecentPublishUpdate();
   const cacheKey = `${page}:${limit}`;
   const cached = cachedLatestArticles.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CLIENT_ARTICLE_TTL) {
+  if (!shouldForce && cached && Date.now() - cached.timestamp < CLIENT_ARTICLE_TTL) {
     return cached.data;
   }
 
   // Fetch from Edge-cached public API (Zero direct DB connection from browser)
   try {
     if (typeof window !== 'undefined') {
-      const res = await fetch(`/api/articles?view=latest&page=${page}&limit=${limit}`);
-      if (res.ok) {
+      const url = `/api/articles?view=latest&page=${page}&limit=${limit}${shouldForce ? `&fresh=true&_t=${Date.now()}` : ''}`;
+      const res = await fetch(url, { cache: shouldForce ? 'no-store' : 'default' });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const json = await res.json();
         if (json?.posts && Array.isArray(json.posts)) {
           const mapped = json.posts.map((row: any) => mapDbToWpPost(row)).filter(isPostPublished);
@@ -492,42 +524,56 @@ export const searchArticles = async (
 export const getArticleBySlug = async (
   slug: string, 
   allowDraft: boolean = false,
-  forceFresh: boolean = false
+  forceFresh: boolean = false,
+  versionHint?: string
 ): Promise<WpPost | null> => {
   // Check if browser URL has cache-busting version parameter
-  let urlVersion = '';
+  let urlVersion = versionHint || '';
   if (typeof window !== 'undefined') {
     try {
       const sp = new URLSearchParams(window.location.search);
-      urlVersion = sp.get('v') || '';
+      if (sp.get('v')) urlVersion = sp.get('v') || urlVersion;
       if (sp.get('fresh') === 'true') forceFresh = true;
     } catch (e) {}
   }
 
+  const shouldForceFresh = forceFresh || hasRecentPublishUpdate();
+
   // Check client cache if not in draft mode and not forced fresh
-  if (!allowDraft && !forceFresh && !urlVersion) {
+  if (!allowDraft && !shouldForceFresh) {
     const cached = cachedArticleBySlug.get(slug);
-    if (cached && Date.now() - cached.timestamp < CLIENT_SLUG_TTL) {
+    if (
+      cached &&
+      Date.now() - cached.timestamp < CLIENT_SLUG_TTL &&
+      (!urlVersion || cached.data.updatedAt === urlVersion)
+    ) {
       return cached.data;
     }
   }
 
-  // 1. For public visitors (not in draft preview), fetch strictly via Edge-cached API (Zero direct DB connection)
+  // 1. For public visitors (not in draft preview), fetch via Edge-cached API (or bypass cache when fresh)
   if (!allowDraft) {
     try {
       if (typeof window !== 'undefined') {
         const queryParams = new URLSearchParams();
         queryParams.set('slug', slug);
         if (urlVersion) queryParams.set('v', urlVersion);
-        if (forceFresh) queryParams.set('fresh', 'true');
+        if (shouldForceFresh) {
+          queryParams.set('fresh', 'true');
+          queryParams.set('_t', String(Date.now()));
+        }
 
-        const res = await fetch(`/api/articles?${queryParams.toString()}`);
-        if (res.ok) {
+        const res = await fetch(`/api/articles?${queryParams.toString()}`, {
+          cache: shouldForceFresh ? 'no-store' : 'default',
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
           const json = await res.json();
           if (json?.post) {
             const mapped = mapDbToWpPost(json.post);
             if (isPostPublished(mapped)) {
               cachedArticleBySlug.set(slug, { data: mapped, timestamp: Date.now() });
+              savePublishedPost(mapped);
               return mapped;
             }
           }
@@ -574,7 +620,7 @@ export const getArticleBySlug = async (
     return foundInStored || null;
   }
 
-  // 2. Draft preview for authenticated editors ONLY (from /admin preview)
+  // 2. Draft preview / Admin editing for authenticated editors ONLY
   try {
     let query = supabase
       .from('articles')
@@ -588,14 +634,24 @@ export const getArticleBySlug = async (
 
     const { data, error } = await query.maybeSingle();
 
-    if (error || !data) {
-      return null;
+    if (!error && data) {
+      return mapDbToWpPost(data);
     }
+  } catch (err) {}
 
-    return mapDbToWpPost(data);
-  } catch (err) {
-    return null;
-  }
+  // Fallback to API for published articles if direct query had network issues
+  try {
+    if (typeof window !== 'undefined' && !isValidUUID(slug)) {
+      const res = await fetch(`/api/articles?slug=${encodeURIComponent(slug)}&fresh=true&_t=${Date.now()}`, { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const json = await res.json();
+        if (json?.post) return mapDbToWpPost(json.post);
+      }
+    }
+  } catch {}
+
+  return null;
 };
 
 export const getEditorialArticles = async (
@@ -670,7 +726,28 @@ export const getEditorialArticles = async (
 export const saveArticle = async (
   postData: Partial<WpPost> & { isEdit?: boolean; isAutoSave?: boolean },
   targetStatus: EditorialStatus = 'draft'
-): Promise<{ post?: WpPost; error?: string }> => {
+): Promise<{ post?: WpPost; error?: string; requiresAuth?: boolean }> => {
+  const blocksContentFallback = postData.blocks && postData.blocks.length > 0
+    ? postData.blocks.map(b => {
+        if (b.type === 'image') return `![${b.imageCaption || 'Image'}](${b.imageUrl || ''})`;
+        if (b.type === 'heading') {
+          const c = (b.content || '').trim();
+          return /^<h[1-6][\s>]/i.test(c) ? c : (b.level === 3 ? `### ${c}` : `## ${c}`);
+        }
+        if (b.type === 'pullquote') {
+          const c = (b.content || '').trim();
+          return /^<blockquote[\s>]/i.test(c) ? c : `> "${c.replace(/^["']|["']$/g, '')}"`;
+        }
+        if (b.type === 'list' && Array.isArray(b.items)) {
+          return b.items.map((it, idx) => (b.ordered ? `${idx + 1}. ${it}` : `- ${it}`)).join('\n');
+        }
+        return b.content || '';
+      }).filter(Boolean).join('\n\n')
+    : postData.dek || '';
+  const contentText = typeof postData.content === 'string' && postData.content.trim()
+    ? postData.content
+    : blocksContentFallback;
+
   // 1. Serverless Edge API first (Zero direct DB connection from browser, automatic warm cache & Cloudflare purge)
   try {
     if (typeof window !== 'undefined') {
@@ -678,25 +755,75 @@ export const saveArticle = async (
       const apiRes = await fetch('/api/articles', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ postData, targetStatus }),
+        body: JSON.stringify({ postData: { ...postData, content: contentText }, targetStatus }),
       });
-      if (apiRes.ok) {
+      const contentType = apiRes.headers.get('content-type') || '';
+      if (apiRes.ok && contentType.includes('application/json')) {
         const json = await apiRes.json();
         if (json?.post) {
-          const mapped = mapDbToWpPost(json.post);
+          const mapped = mapDbToWpPost(json.post, postData.tags);
+          const finalPost: WpPost = {
+            ...mapped,
+            desk: postData.desk || mapped.desk,
+            subcategory: postData.subcategory || mapped.subcategory,
+            sourceAgency: postData.sourceAgency || mapped.sourceAgency,
+            blocks: postData.blocks && postData.blocks.length > 0 ? postData.blocks : mapped.blocks,
+            content: contentText || mapped.content,
+            editorialStatus: (json.post.status || targetStatus) as EditorialStatus,
+            status: json.post.status || targetStatus,
+          };
+
           invalidateArticleClientCache();
+          markContentUpdated();
+
+          if (targetStatus === 'published') {
+            try {
+              savePublishedPost(finalPost);
+              removeStoredDraft(finalPost.id, finalPost.title);
+              if (finalPost.slug) removeStoredDraft(finalPost.slug, finalPost.title);
+            } catch {}
+          }
+
           try {
             if (typeof BroadcastChannel !== 'undefined') {
               const channel = new BroadcastChannel('np_news_feed_channel');
               if (targetStatus === 'published') {
-                channel.postMessage({ type: 'NEWS_PUBLISHED', articleId: mapped.id });
+                channel.postMessage({ type: 'NEWS_PUBLISHED', articleId: finalPost.id, slug: finalPost.slug });
               } else {
-                channel.postMessage({ type: 'ARTICLE_DRAFT_SAVED', articleId: mapped.id });
+                channel.postMessage({ type: 'ARTICLE_DRAFT_SAVED', articleId: finalPost.id });
               }
               channel.close();
             }
+
+            if (finalPost.slug) {
+              const catSlug = finalPost.category || 'india';
+              fetch('/api/revalidate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ slug: finalPost.slug, category: catSlug, action: targetStatus }),
+              }).catch(() => {});
+            }
+
+            if (targetStatus === 'published' && finalPost.slug) {
+              const catSlug = finalPost.category || 'india';
+              const articleUrl = `https://www.npnewsmetro.com/${catSlug}/${finalPost.slug}`;
+              fetch('/api/indexnow', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ urls: [articleUrl, 'https://www.npnewsmetro.com/'] }),
+              }).catch(() => {});
+            }
           } catch (e) {}
-          return { post: mapped };
+
+          return { post: finalPost };
+        }
+      } else if (apiRes.status === 401 && contentType.includes('application/json')) {
+        const errJson = await apiRes.json().catch(() => ({}));
+        if (errJson?.requiresAuth) {
+          return {
+            error: errJson.error || 'Session expired. Please sign in again.',
+            requiresAuth: true,
+          };
         }
       }
     }
@@ -726,46 +853,39 @@ export const saveArticle = async (
       isGuest: postData.customAuthor?.isGuest || false,
     };
 
-    // Extract plain text content from blocks
-    const contentText = postData.blocks && postData.blocks.length > 0
-      ? postData.blocks.map(b => b.content || '').join('\n\n')
-      : postData.dek || '';
-
     const readTimeMinutes = postData.readTime 
       ? parseInt(postData.readTime.replace(/[^\d]/g, ''), 10) || 3 
       : 3;
 
-    // Check if an existing article exists for update (by UUID, slug, ID, or title)
+    // Check if an existing article exists for update (by UUID, slug, ID, or draft title)
+    const isEdit = Boolean(postData.isEdit);
     let existingId: string | null = null;
     if (postData.id && isValidUUID(postData.id)) {
       existingId = postData.id;
     } else {
       try {
         if (postData.slug && postData.slug !== 'auto-draft') {
-          const { data: slugMatches } = await supabase
+          let slugQ = supabase
             .from('articles')
             .select('id')
-            .eq('slug', postData.slug.trim())
-            .limit(1);
+            .eq('slug', postData.slug.trim());
+          if (!isEdit) {
+            slugQ = slugQ.eq('status', 'draft');
+          }
+          const { data: slugMatches } = await slugQ.limit(1);
           if (slugMatches && slugMatches.length > 0) {
             existingId = slugMatches[0].id;
           }
         }
-        if (!existingId && postData.id) {
-          const { data: idMatches } = await supabase
-            .from('articles')
-            .select('id')
-            .eq('id', postData.id)
-            .limit(1);
-          if (idMatches && idMatches.length > 0) {
-            existingId = idMatches[0].id;
-          }
+        if (!existingId && postData.id && isValidUUID(postData.id)) {
+          existingId = postData.id;
         }
-        if (!existingId && title) {
+        if (!existingId && targetStatus === 'published' && title) {
           const { data: titleMatches } = await supabase
             .from('articles')
             .select('id')
             .eq('title', title)
+            .eq('status', 'draft')
             .order('created_at', { ascending: false })
             .limit(1);
           if (titleMatches && titleMatches.length > 0) {
@@ -787,7 +907,7 @@ export const saveArticle = async (
       title_hi: postData.titleHi || title,
       slug,
       excerpt: postData.dek || null,
-      dek_hi: postData.dekHi || null,
+      dek_hi: postData.dekHi !== undefined ? postData.dekHi : null,
       content: contentText,
       category_id: categoryId,
       status: targetStatus,
@@ -844,7 +964,8 @@ export const saveArticle = async (
         .single();
 
       if (error) {
-        return { error: `Database update error: ${error.message}` };
+        const isAuthErr = error.code === '42501' || /row-level security|JWT|unauthorized|permission/i.test(error.message || '');
+        return { error: `Database update error: ${error.message}`, requiresAuth: isAuthErr };
       }
       if (!data) {
         return { error: 'Database update failed: No article row returned from Supabase.' };
@@ -858,7 +979,8 @@ export const saveArticle = async (
         .single();
 
       if (error) {
-        return { error: `Database insert error: ${error.message}` };
+        const isAuthErr = error.code === '42501' || /row-level security|JWT|unauthorized|permission/i.test(error.message || '');
+        return { error: `Database insert error: ${error.message}`, requiresAuth: isAuthErr };
       }
       if (!data) {
         return { error: 'Database insert failed: No article row created in Supabase.' };
@@ -898,13 +1020,14 @@ export const saveArticle = async (
     }
 
     invalidateArticleClientCache();
+    markContentUpdated();
 
     // Broadcast across tabs/windows for instant sync
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         const channel = new BroadcastChannel('np_news_feed_channel');
         if (targetStatus === 'published') {
-          channel.postMessage({ type: 'NEWS_PUBLISHED', articleId: resultArticle.id });
+          channel.postMessage({ type: 'NEWS_PUBLISHED', articleId: resultArticle.id, slug: resultArticle.slug });
         } else {
           channel.postMessage({ type: 'ARTICLE_DRAFT_SAVED', articleId: resultArticle.id });
         }
@@ -939,6 +1062,9 @@ export const saveArticle = async (
     }, postData.tags);
     const finalPost: WpPost = {
       ...mapped,
+      desk: postData.desk || mapped.desk,
+      subcategory: postData.subcategory || mapped.subcategory,
+      sourceAgency: postData.sourceAgency || mapped.sourceAgency,
       blocks: postData.blocks && postData.blocks.length > 0 ? postData.blocks : mapped.blocks,
       content: contentText || mapped.content,
       editorialStatus: (resultArticle.status || targetStatus) as EditorialStatus,

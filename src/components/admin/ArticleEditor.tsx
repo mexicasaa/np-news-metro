@@ -21,7 +21,18 @@ import { slugifyText } from '../../utils/slugify';
 import { getAuthorAvatarUrl, DEFAULT_AUTHOR_AVATAR, handleAvatarError } from '../../utils/imageFallback';
 import { saveAutoSaveSession, clearAutoSaveSession, saveDraftPost, setRefreshSession, isPostPublished } from '../../utils/newsStorage';
 import { getNewsroomAuthors } from '../../services/authService';
-import { formatArticleText, formatPastedContent, markdownToEditorHtml, htmlToEditorMarkdown, reconstructMarkdownFromBlocks, cleanParagraphFlow } from '../../utils/editorFormatting';
+import {
+  formatArticleText,
+  formatPastedContent,
+  markdownToEditorHtml,
+  htmlToEditorMarkdown,
+  reconstructMarkdownFromBlocks,
+  cleanParagraphFlow,
+  plainTextToEditorHtml,
+  sanitizePastedHtmlForEditor,
+  editorHtmlToBlocks,
+  blocksToEditorHtml,
+} from '../../utils/editorFormatting';
 import { EDITORIAL_DESKS, EditorialDesk, getDeskByIdOrCategory, getSubcategoriesForDeskOrCategory } from '../../data/editorialTaxonomy';
 
 export interface EditorBlock {
@@ -123,6 +134,7 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
   const isUserTypingRef = useRef(false);
   const lastEditorRangeRef = useRef<Range | null>(null);
   const lastFocusedZoneRef = useRef<'editor' | 'dek'>('editor');
+  const loadedPostIdRef = useRef<string | undefined>(initialPost?.id);
 
   const [title, setTitle] = useState(initialPost?.title || '');
   const [dek, setDek] = useState(initialPost?.dek || '');
@@ -296,9 +308,9 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
 
     if (editorRef.current) {
       if (!editorRef.current.innerHTML || editorRef.current.innerHTML.trim() === '') {
-        const initialBody = reconstructMarkdownFromBlocks(initialPost?.blocks, initialPost?.content || '');
-        if (initialBody.trim()) {
-          editorRef.current.innerHTML = markdownToEditorHtml(initialBody);
+        const hasInitialContent = (initialPost?.blocks && initialPost.blocks.length > 0 && !(initialPost.blocks.length === 1 && initialPost.blocks[0].id === 'b-default-1')) || Boolean(initialPost?.content?.trim());
+        if (hasInitialContent) {
+          editorRef.current.innerHTML = blocksToEditorHtml(initialPost?.blocks, initialPost?.content || '');
           setIsEditorEmpty(false);
         } else {
           editorRef.current.innerHTML = '<p><br></p>';
@@ -359,7 +371,7 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
 
   const [authorType, setAuthorType] = useState<'staff' | 'external'>('external');
   const [authorId, setAuthorId] = useState<string>(
-    initialPost?.authorId || currentAuthorId || 'author-1'
+    initialPost?.authorId || currentAuthorId || '04ad79d9-d871-4099-a633-bcb7a1e35055'
   );
   const [customAuthorName, setCustomAuthorName] = useState<string>(
     initialPost?.customAuthor?.name || ''
@@ -511,18 +523,29 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
     }
   }, [title, initialPost, persistedDraftId]);
 
-  // Synchronize state when initialPost changes (editing different articles or creating new)
+  // Synchronize state ONLY when switching to a different article or resetting to a brand new blank article.
+  // Never overwrite the live writing area when an auto-save assigns an ID to the currently edited draft.
   useEffect(() => {
     if (initialPost) {
+      const isSameActiveDraft =
+        (loadedPostIdRef.current && loadedPostIdRef.current === initialPost.id) ||
+        (persistedDraftId && persistedDraftId === initialPost.id);
+
+      loadedPostIdRef.current = initialPost.id;
       setPersistedDraftId(initialPost.id);
       setIsEditMode(true);
+
+      if (isSameActiveDraft) {
+        return;
+      }
+
       setTitle(initialPost.title || '');
       setDek(initialPost.dek || '');
       const targetContent = reconstructMarkdownFromBlocks(initialPost.blocks, initialPost.content || initialPost.dek || '');
       setContent(targetContent);
       setIsEditorEmpty(!targetContent.trim());
-      if (editorRef.current && document.activeElement !== editorRef.current) {
-        editorRef.current.innerHTML = markdownToEditorHtml(targetContent);
+      if (editorRef.current) {
+        editorRef.current.innerHTML = blocksToEditorHtml(initialPost.blocks, initialPost.content || initialPost.dek || '');
       }
       const loadedDesk = getDeskByIdOrCategory(initialPost.desk || initialPost.category || 'india');
       setDeskId(loadedDesk.id);
@@ -531,7 +554,7 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
       setIsCustomSubcategory(Boolean(initialPost.subcategory && !loadedDesk.subcategories.includes(initialPost.subcategory)));
       setTags(initialPost.tags || ['National News', 'Policy', 'Breaking']);
       setAuthorType('external');
-      setAuthorId(initialPost.authorId || currentAuthorId || 'author-1');
+      setAuthorId(initialPost.authorId || currentAuthorId || '04ad79d9-d871-4099-a633-bcb7a1e35055');
       setCustomAuthorName(initialPost.customAuthor?.name || '');
       setCustomAuthorRole(initialPost.customAuthor?.role || 'Newsroom');
       setCustomAuthorAvatar(initialPost.customAuthor?.avatar || '');
@@ -548,6 +571,7 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
       setSlug(initialPost.slug || '');
     } else {
       // Clear form when starting a brand new article
+      loadedPostIdRef.current = undefined;
       setPersistedDraftId(undefined);
       setIsEditMode(false);
       setTitle('');
@@ -702,22 +726,38 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
       document.execCommand(cmdMap[alignment], false);
     } catch {}
 
-    // Find the enclosing block element (p, h2, h3, blockquote, div, li) and apply class and style
+    // Find enclosing block elements (p, h2, h3, blockquote, div, li) across selection and apply class and style
     const currentSel = window.getSelection();
     if (currentSel && currentSel.rangeCount > 0) {
       const range = currentSel.getRangeAt(0);
-      let node: Node | null = range.startContainer.nodeType === Node.TEXT_NODE
-        ? range.startContainer.parentElement
-        : (range.startContainer as HTMLElement);
-      while (node && node !== editor) {
-        if (node instanceof HTMLElement && /^(P|H[1-6]|BLOCKQUOTE|DIV|LI)$/i.test(node.tagName)) {
-          node.style.textAlign = alignment;
-          node.classList.remove('text-left', 'text-center', 'text-right', 'text-justify');
-          node.classList.add(`text-${alignment}`);
-          break;
+      const findBlockAncestor = (n: Node | null): HTMLElement | null => {
+        let cur: Node | null = n?.nodeType === Node.TEXT_NODE ? n.parentElement : n;
+        while (cur && cur !== editor) {
+          if (cur instanceof HTMLElement && /^(P|H[1-6]|BLOCKQUOTE|DIV|LI)$/i.test(cur.tagName)) {
+            return cur;
+          }
+          cur = cur.parentElement;
         }
-        node = node.parentElement;
-      }
+        return null;
+      };
+
+      const applyAlignToBlock = (el: HTMLElement) => {
+        el.style.textAlign = alignment;
+        el.classList.remove('text-left', 'text-center', 'text-right', 'text-justify');
+        el.classList.add(`text-${alignment}`);
+      };
+
+      const startBlock = findBlockAncestor(range.startContainer);
+      const endBlock = findBlockAncestor(range.endContainer);
+      if (startBlock) applyAlignToBlock(startBlock);
+      if (endBlock && endBlock !== startBlock) applyAlignToBlock(endBlock);
+
+      Array.from(editor.querySelectorAll('p, h1, h2, h3, h4, h5, h6, blockquote, div, li')).forEach((el) => {
+        if (range.intersectsNode(el)) {
+          applyAlignToBlock(el as HTMLElement);
+        }
+      });
+
       lastEditorRangeRef.current = range.cloneRange();
     }
 
@@ -1080,8 +1120,8 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
 
   const parseBlocks = (textContent: string): GutenbergBlock[] => {
     const normalized = formatArticleText(textContent);
-    return normalized.split(/\n\n+/).map(p => p.trim()).filter(Boolean).map((chunk, i) => {
-      const imgMatch = chunk.match(/^!\[([\s\S]*?)\]\(([\s\S]*?)\)$/);
+    return normalized.split(/\n\n+/).map(p => p.replace(/^\n+|\n+$/g, '')).filter(p => p.trim() || p.includes('\u00A0')).map((chunk, i) => {
+      const imgMatch = chunk.trim().match(/^!\[([\s\S]*?)\]\(([\s\S]*?)\)$/);
       if (imgMatch) {
         return {
           id: `img-${i}-${Date.now()}`,
@@ -1092,51 +1132,72 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
           content: '',
         } as GutenbergBlock;
       }
-      
+
       const h2Match = chunk.match(/^##\s+([\s\S]*)$/);
-      const htmlH2Match = chunk.match(/^<h2(?:\s+[^>]*)?>([\s\S]*?)<\/h2>$/i);
+      const htmlH2Match = chunk.trim().match(/^<h2(?:\s+[^>]*)?>([\s\S]*?)<\/h2>$/i);
       if (h2Match || htmlH2Match) {
         return {
           id: `h2-${i}`,
           type: 'heading',
           level: 2,
-          content: htmlH2Match ? chunk : h2Match![1].trim(),
+          content: htmlH2Match ? chunk.trim() : h2Match![1].trim(),
         } as GutenbergBlock;
       }
 
       const h3Match = chunk.match(/^###\s+([\s\S]*)$/);
-      const htmlH3Match = chunk.match(/^<h3(?:\s+[^>]*)?>([\s\S]*?)<\/h3>$/i);
+      const htmlH3Match = chunk.trim().match(/^<h3(?:\s+[^>]*)?>([\s\S]*?)<\/h3>$/i);
       if (h3Match || htmlH3Match) {
         return {
           id: `h3-${i}`,
           type: 'heading',
           level: 3,
-          content: htmlH3Match ? chunk : h3Match![1].trim(),
+          content: htmlH3Match ? chunk.trim() : h3Match![1].trim(),
         } as GutenbergBlock;
       }
 
       const quoteMatch = chunk.match(/^>\s+"?([\s\S]*?)"?$/);
-      if (quoteMatch) {
+      const htmlQuoteMatch = chunk.trim().match(/^<blockquote(?:\s+[^>]*)?>([\s\S]*?)<\/blockquote>$/i);
+      if (quoteMatch || htmlQuoteMatch) {
         return {
           id: `quote-${i}`,
           type: 'pullquote',
-          content: quoteMatch[1].trim(),
+          content: htmlQuoteMatch ? chunk.trim() : quoteMatch![1].trim(),
         } as GutenbergBlock;
       }
 
-      // Check if chunk is a bullet list (lines starting with - or *)
       const lines = chunk.split('\n').map(l => l.trim()).filter(Boolean);
+      const isOrderedList = lines.length > 0 && lines.every(l => /^\d+\.\s+/.test(l));
+      if (isOrderedList) {
+        const items = lines.map(l => l.replace(/^\d+\.\s+/, '').trim());
+        return {
+          id: `list-${i}`,
+          type: 'list',
+          ordered: true,
+          items,
+          content: chunk,
+        } as GutenbergBlock;
+      }
+
       const isBulletList = lines.length > 0 && lines.every(l => /^[-*]\s+/.test(l));
       if (isBulletList) {
         const items = lines.map(l => l.replace(/^[-*]\s+/, '').trim());
         return {
           id: `list-${i}`,
           type: 'list',
+          ordered: false,
           items,
           content: chunk,
         } as GutenbergBlock;
       }
-      
+
+      if (chunk.trim() === '&nbsp;') {
+        return {
+          id: `p-${i}`,
+          type: 'paragraph',
+          content: '\u00A0',
+        } as GutenbergBlock;
+      }
+
       return {
         id: `p-${i}`,
         type: 'paragraph',
@@ -1145,28 +1206,108 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
     });
   };
 
-  const parsedBlocks = parseBlocks(content);
+  const parsedBlocks = editorRef.current
+    ? editorHtmlToBlocks(editorRef.current.innerHTML, imageCredit || 'NP News Metro Photo Desk')
+    : parseBlocks(content);
   const inlineImages = parsedBlocks.filter(b => b.type === 'image');
 
   const handleUpdateImageCaption = (oldUrl: string, newCaption: string) => {
+    if (editorRef.current) {
+      editorRef.current.querySelectorAll('img').forEach((img) => {
+        if (img.getAttribute('src') === oldUrl) {
+          img.setAttribute('alt', newCaption);
+        }
+      });
+      syncContentFromDom();
+      return;
+    }
     const updated = content.replace(
       new RegExp(`!\\[(.*?)\\]\\(${oldUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`, 'g'),
       `![${newCaption}](${oldUrl})`
     );
     setContent(updated);
-    if (editorRef.current) {
-      editorRef.current.innerHTML = markdownToEditorHtml(updated);
-    }
   };
 
   const handleRemoveInlineImage = (urlToRemove: string) => {
+    if (editorRef.current) {
+      editorRef.current.querySelectorAll('img').forEach((img) => {
+        if (img.getAttribute('src') === urlToRemove) {
+          const parent = img.parentElement;
+          img.remove();
+          if (parent && parent.tagName.toLowerCase() === 'p' && !parent.textContent?.trim() && !parent.querySelector('img')) {
+            parent.remove();
+          }
+        }
+      });
+      syncContentFromDom();
+      return;
+    }
     const updated = content.replace(
       new RegExp(`!\\[(.*?)\\]\\(${urlToRemove.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)(\\n\\n)?`, 'g'),
       ''
     );
     setContent(updated);
-    if (editorRef.current) {
-      editorRef.current.innerHTML = markdownToEditorHtml(updated);
+  };
+
+  const insertCleanHtmlIntoEditor = (htmlToInsert: string, isBlockInsert: boolean) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+
+    const currentPlain = (editor.textContent || '').replace(/\u00A0/g, '').trim();
+    const hasMedia = Boolean(editor.querySelector('img, iframe, blockquote, ul, ol, h2, h3, table'));
+    const wasEmpty = currentPlain.length === 0 && !hasMedia;
+
+    if (wasEmpty && isBlockInsert) {
+      editor.innerHTML = htmlToInsert || '<p><br></p>';
+      try {
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        lastEditorRangeRef.current = range.cloneRange();
+      } catch {}
+      return;
+    }
+
+    if (wasEmpty) {
+      editor.innerHTML = '<p><br></p>';
+      try {
+        const sel = window.getSelection();
+        const range = document.createRange();
+        const p = editor.querySelector('p');
+        if (p) {
+          range.selectNodeContents(p);
+          range.collapse(true);
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+      } catch {}
+    }
+
+    let inserted = false;
+    try {
+      inserted = document.execCommand('insertHTML', false, htmlToInsert);
+    } catch {}
+
+    if (!inserted) {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        range.deleteContents();
+        const frag = range.createContextualFragment(htmlToInsert);
+        const lastNode = frag.lastChild;
+        range.insertNode(frag);
+        if (lastNode) {
+          range.setStartAfter(lastNode);
+          range.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      } else {
+        editor.innerHTML += htmlToInsert;
+      }
     }
   };
 
@@ -1179,25 +1320,29 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
 
     if (editorRef.current) {
       if (htmlData && htmlData.trim()) {
-        e.preventDefault();
-        const markdown = htmlToEditorMarkdown(htmlData);
-        const cleanFlow = cleanParagraphFlow(markdown);
-        const cleanHtml = markdownToEditorHtml(cleanFlow);
-        document.execCommand('insertHTML', false, cleanHtml);
-        syncContentFromDom();
-        return;
+        const sanitized = sanitizePastedHtmlForEditor(htmlData);
+        if (sanitized.hasContent && sanitized.html) {
+          e.preventDefault();
+          insertCleanHtmlIntoEditor(sanitized.html, sanitized.isBlock);
+          setIsEditorEmpty(false);
+          syncContentFromDom();
+          updateToolbarActiveStates();
+          return;
+        }
       }
-      if (plainData) {
+      if (plainData !== undefined && plainData !== null && plainData.length > 0) {
         e.preventDefault();
-        const cleanFlow = cleanParagraphFlow(plainData);
-        const cleanHtml = markdownToEditorHtml(cleanFlow);
-        document.execCommand('insertHTML', false, cleanHtml);
+        const plainHtml = plainTextToEditorHtml(plainData);
+        const isBlockInsert = plainData.includes('\n');
+        insertCleanHtmlIntoEditor(plainHtml, isBlockInsert);
+        setIsEditorEmpty(false);
         syncContentFromDom();
+        updateToolbarActiveStates();
         return;
       }
     }
 
-    const formatted = cleanParagraphFlow(formatPastedContent(htmlData, plainData));
+    const formatted = formatPastedContent(htmlData, plainData);
     if (!formatted) return;
 
     e.preventDefault();
@@ -1281,14 +1426,7 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
 
   const isDirty = (): boolean => {
     if (initialPost) {
-      const initialBlocksContent = initialPost.blocks?.length
-        ? initialPost.blocks.map(b => {
-            if (b.type === 'image') return `![${b.imageCaption || 'Image'}](${b.imageUrl || ''})`;
-            if (b.type === 'heading') return `## ${b.content}`;
-            if (b.type === 'pullquote') return `> "${b.content}"`;
-            return b.content;
-          }).join('\n\n')
-        : (initialPost.dek || '');
+      const initialBlocksContent = reconstructMarkdownFromBlocks(initialPost.blocks, initialPost.content || initialPost.dek || '');
 
       return (
         (title || '') !== (initialPost.title || '') ||
@@ -1319,12 +1457,19 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
   };
 
   const getPostData = (overrideStatus?: EditorialStatus): Partial<WpPost> & { isEdit?: boolean } => {
-    const liveContent = editorRef.current ? htmlToEditorMarkdown(editorRef.current.innerHTML) : content;
-    const blocks = parseBlocks(liveContent);
+    const liveHtml = editorRef.current ? editorRef.current.innerHTML : '';
+    const liveContent = editorRef.current ? htmlToEditorMarkdown(liveHtml) : content;
+    const domBlocks = editorRef.current
+      ? editorHtmlToBlocks(liveHtml, imageCredit || 'NP News Metro Photo Desk')
+      : [];
+    const blocks = domBlocks.length > 0 ? domBlocks : parseBlocks(liveContent);
     const effectiveSlug = slug && slug !== 'auto-draft' ? slug : slugifyText(title || 'story');
     const effectiveId = persistedDraftId || initialPost?.id || `post-${Date.now()}`;
     const effectiveIsEdit = isEditMode || Boolean(initialPost?.id) || Boolean(persistedDraftId);
     const effectiveStatus = overrideStatus || status || 'draft';
+    const isPublishingFromDraft =
+      effectiveStatus === 'published' &&
+      (!initialPost || (initialPost.status !== 'published' && initialPost.editorialStatus !== 'published'));
 
     return {
       id: effectiveId,
@@ -1363,9 +1508,10 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
       viewsCount: initialPost?.viewsCount || 0,
       commentCount: initialPost?.commentCount || 0,
       dek: dek || '',
+      dekHi: initialPost && dek === initialPost.dek ? initialPost.dekHi : undefined,
       readTime: `${readTimeMin} min read`,
       sharesCount: initialPost?.sharesCount || 0,
-      isLead: initialPost?.isLead !== undefined ? initialPost.isLead : true,
+      isLead: isPublishingFromDraft ? true : (initialPost?.isLead !== undefined ? initialPost.isLead : true),
       isFeatured: true,
       editorialStatus: effectiveStatus,
       status: effectiveStatus,
@@ -1910,10 +2056,6 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
                       e.preventDefault();
                       handleToolbarBold();
                     }}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      handleToolbarBold();
-                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
@@ -2098,6 +2240,9 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
                   onKeyUp={updateToolbarActiveStates}
                   onMouseUp={updateToolbarActiveStates}
                   onFocus={() => {
+                    try {
+                      document.execCommand('defaultParagraphSeparator', false, 'p');
+                    } catch {}
                     lastFocusedZoneRef.current = 'editor';
                     updateToolbarActiveStates();
                   }}
@@ -2107,7 +2252,7 @@ export const ArticleEditor: React.FC<ArticleEditorProps> = ({
                   }}
                   onPaste={handlePaste}
                   style={{ outline: 'none', border: 'none', boxShadow: 'none' }}
-                  className="w-full text-base sm:text-lg leading-relaxed text-slate-800 font-serif border-none outline-none focus:outline-none focus:ring-0 ring-0 focus-visible:outline-none min-h-[460px] bg-transparent selection:bg-blue-600 selection:text-white [&_b]:font-bold [&_b]:text-slate-950 [&_strong]:font-bold [&_strong]:text-slate-950 [&_em]:italic [&_i]:italic [&_h2]:text-2xl [&_h2]:font-bold [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-slate-900 [&_h3]:text-xl [&_h3]:font-bold [&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-slate-900 [&_blockquote]:border-l-4 [&_blockquote]:border-slate-300 [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:text-slate-600 [&_blockquote]:my-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:space-y-1 [&_ul]:my-3 [&_p]:mb-4 [&_.text-center]:text-center [&_.text-right]:text-right [&_.text-justify]:text-justify [&_.text-left]:text-left"
+                  className="w-full text-base sm:text-lg leading-relaxed text-slate-800 font-serif border-none outline-none focus:outline-none focus:ring-0 ring-0 focus-visible:outline-none min-h-[460px] bg-transparent selection:bg-blue-600 selection:text-white [&_b]:font-bold [&_b]:text-slate-950 [&_strong]:font-bold [&_strong]:text-slate-950 [&_em]:italic [&_i]:italic [&_u]:underline [&_s]:line-through [&_h2]:text-2xl [&_h2]:font-bold [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-slate-900 [&_h3]:text-xl [&_h3]:font-bold [&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-slate-900 [&_blockquote]:border-l-4 [&_blockquote]:border-slate-300 [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:text-slate-600 [&_blockquote]:my-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:space-y-1 [&_ul]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:space-y-1 [&_ol]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:my-4 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_td]:border [&_td]:border-slate-200 [&_td]:px-3 [&_td]:py-2 [&_p]:mb-4 [&_.text-center]:text-center [&_.text-right]:text-right [&_.text-justify]:text-justify [&_.text-left]:text-left"
                 />
               </div>
 

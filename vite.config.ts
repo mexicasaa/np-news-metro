@@ -68,6 +68,52 @@ export default defineConfig(({ mode }) => {
               });
               return;
             }
+            if (url === '/api/articles' || url === '/api/revalidate') {
+              let bodyStr = '';
+              req.on('data', (chunk) => {
+                bodyStr += chunk;
+              });
+              req.on('end', async () => {
+                try {
+                  const modPath = url === '/api/articles' ? './api/articles.js' : './api/revalidate.js';
+                  const { default: apiHandler } = await import(modPath);
+                  let parsedBody: any = {};
+                  if (bodyStr) {
+                    try { parsedBody = JSON.parse(bodyStr); } catch {}
+                  }
+                  const reqUrl = new URL(req.url || url, 'http://localhost');
+                  const mockReq = {
+                    method: req.method,
+                    url: req.url,
+                    headers: req.headers,
+                    body: parsedBody,
+                    query: Object.fromEntries(reqUrl.searchParams.entries()),
+                  };
+                  let statusCode = 200;
+                  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+                  const mockRes = {
+                    setHeader(k: string, v: string) { headers[k] = v; },
+                    status(code: number) { statusCode = code; return mockRes; },
+                    json(data: any) {
+                      res.statusCode = statusCode;
+                      Object.entries(headers).forEach(([k, v]) => res.setHeader(k, v));
+                      res.end(JSON.stringify(data));
+                    },
+                    end(chunk?: any) {
+                      res.statusCode = statusCode;
+                      Object.entries(headers).forEach(([k, v]) => res.setHeader(k, v));
+                      res.end(chunk);
+                    }
+                  };
+                  await apiHandler(mockReq, mockRes);
+                } catch (err: any) {
+                  res.statusCode = 500;
+                  res.setHeader('Content-Type', 'application/json');
+                  res.end(JSON.stringify({ error: err?.message || 'Dev server API handler failed' }));
+                }
+              });
+              return;
+            }
             if (url === '/api/r2-upload' && req.method === 'POST') {
               let bodyStr = '';
               req.on('data', (chunk) => {

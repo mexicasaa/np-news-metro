@@ -45,16 +45,16 @@ export const CategoryTemplate: React.FC<CategoryTemplateProps> = ({
   const foundCategory = mockCategories.find((c) => c.slug === categorySlug);
   const categoryName = isHindi && foundCategory?.nameHi ? foundCategory.nameHi : (foundCategory?.name || (categorySlug.charAt(0).toUpperCase() + categorySlug.slice(1)));
 
-  // Purpose-specific category fetching from edge cache
+  // Purpose-specific category fetching from edge cache (refreshes cleanly when posts update)
   React.useEffect(() => {
     let isMounted = true;
-    getCategoryArticles(categorySlug, currentPage, 20).then((res) => {
+    getCategoryArticles(categorySlug, currentPage, 20, true).then((res) => {
       if (isMounted && res && res.length > 0) {
         setCategoryLivePosts(res);
       }
     }).catch(() => {});
     return () => { isMounted = false; };
-  }, [categorySlug, currentPage]);
+  }, [categorySlug, currentPage, externalPosts]);
 
   const category = foundCategory || {
     id: 'cat-default',

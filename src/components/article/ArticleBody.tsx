@@ -7,7 +7,7 @@ import { handleImageError, getOptimizedImageUrl } from '../../utils/imageFallbac
 import { useLanguage } from '../../context/LanguageContext';
 import { getLocalizedPost } from '../../data/mockWpData';
 import { isHindiText, getCachedTranslation } from '../../services/translationService';
-import { cleanParagraphFlow } from '../../utils/editorFormatting';
+import { markdownContentToBlocks, isSafeUrl } from '../../utils/editorFormatting';
 
 interface ArticleBodyProps {
   post: WpPost;
@@ -16,26 +16,22 @@ interface ArticleBodyProps {
 }
 
 /**
- * Safely parses inline markdown syntax (bold, italic, links) into React elements.
- * Supports standard markdown **bold**, *italic*, [text](url), as well as
- * HTML elements like <b>, <strong>, <em>, <i>, and bold spans with classes or inline styles.
- * Recursively parses children so nested formatting (e.g. bold with link, link with bold) renders seamlessly.
+ * Safely parses inline markdown & editorial HTML formatting (bold, italic, underline,
+ * strikethrough, links, line breaks) into React elements without destroying spaces or newlines.
  */
 export const renderInlineMarkdown = (text?: string): React.ReactNode => {
   if (!text) return '';
 
-  // Clean runaway duplicate asterisks
-  const normalized = text.replace(/\*{4,}/g, '**');
-
-  // Match:
-  // 1. Links: [anchor text](url) or <a href="...">text</a>
-  // 2. Bold: **text**, <strong>...</strong>, <b>...</b>, <span style/class bold>...</span>
-  // 3. Italic: *text*, <em>...</em>, <i>...</i>
-  const pattern = /(\[[^\]]+\]\([^)]+\)|<a\s+[^>]*href=["'][^"']+["'][^>]*>[\s\S]*?<\/a>|\*\*[^\*\n]+?\*\*|<strong(?:\s+[^>]*)?>[\s\S]*?<\/strong>|<b(?:\s+[^>]*)?>[\s\S]*?<\/b>|<span\s+[^>]*(?:font-weight\s*:\s*(?:bold|[6-9]00)|font-bold)[^>]*>[\s\S]*?<\/span>|(?<!\*)\*(?!\*)[^\*\n]+?(?<!\*)\*(?!\*)|<em(?:\s+[^>]*)?>[\s\S]*?<\/em>|<i(?:\s+[^>]*)?>[\s\S]*?<\/i>)/gi;
-  const parts = normalized.split(pattern);
+  const pattern = /(\[[^\]]+\]\([^)]+\)|<a\s+[^>]*href=["'][^"']+["'][^>]*>[\s\S]*?<\/a>|\*\*(?:[^*]|\*(?!\*))+?\*\*|<strong(?:\s+[^>]*)?>[\s\S]*?<\/strong>|<b(?:\s+[^>]*)?>[\s\S]*?<\/b>|<span\s+[^>]*(?:font-weight\s*:\s*(?:bold|[6-9]00)|font-bold)[^>]*>[\s\S]*?<\/span>|(?<!\*)\*(?!\*)(?:[^*]|\*(?!\*))+?(?<!\*)\*(?!\*)|<em(?:\s+[^>]*)?>[\s\S]*?<\/em>|<i(?:\s+[^>]*)?>[\s\S]*?<\/i>|<u(?:\s+[^>]*)?>[\s\S]*?<\/u>|<(?:s|del|strike)(?:\s+[^>]*)?>[\s\S]*?<\/(?:s|del|strike)>|<br\s*\/?>)/gi;
+  const parts = text.split(pattern);
 
   return parts.map((part, index) => {
     if (!part) return null;
+
+    // Explicit <br> line break
+    if (/^<br\s*\/?>$/i.test(part)) {
+      return <br key={index} />;
+    }
 
     // Link: [text](url) or <a href="...">text</a>
     const mdLinkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
@@ -43,6 +39,9 @@ export const renderInlineMarkdown = (text?: string): React.ReactNode => {
     if (mdLinkMatch || htmlLinkMatch) {
       const linkText = mdLinkMatch ? mdLinkMatch[1] : htmlLinkMatch![2];
       const linkHref = (mdLinkMatch ? mdLinkMatch[2] : htmlLinkMatch![1]).trim();
+      if (!isSafeUrl(linkHref, false)) {
+        return <React.Fragment key={index}>{renderInlineMarkdown(linkText)}</React.Fragment>;
+      }
       const isInternal = linkHref.startsWith('/') || linkHref.startsWith('#');
       return (
         <a
@@ -58,12 +57,20 @@ export const renderInlineMarkdown = (text?: string): React.ReactNode => {
     }
 
     // Bold: **text** or <strong>text</strong> or <b>text</b> or bold span
-    const mdBoldMatch = part.match(/^\*\*([^\*\n]+?)\*\*$/);
+    const mdBoldMatch = part.match(/^\*\*([\s\S]+?)\*\*$/);
     const strongMatch = part.match(/^<strong(?:\s+[^>]*)?>([\s\S]*?)<\/strong>$/i);
     const bMatch = part.match(/^<b(?:\s+[^>]*)?>([\s\S]*?)<\/b>$/i);
     const spanBoldMatch = part.match(/^<span\s+[^>]*(?:font-weight\s*:\s*(?:bold|[6-9]00)|font-bold)[^>]*>([\s\S]*?)<\/span>$/i);
 
-    const boldContent = mdBoldMatch ? mdBoldMatch[1] : strongMatch ? strongMatch[1] : bMatch ? bMatch[1] : spanBoldMatch ? spanBoldMatch[1] : null;
+    const boldContent = mdBoldMatch
+      ? mdBoldMatch[1]
+      : strongMatch
+        ? strongMatch[1]
+        : bMatch
+          ? bMatch[1]
+          : spanBoldMatch
+            ? spanBoldMatch[1]
+            : null;
 
     if (boldContent !== null) {
       return (
@@ -74,7 +81,7 @@ export const renderInlineMarkdown = (text?: string): React.ReactNode => {
     }
 
     // Italic: *text* or <em>text</em> or <i>text</i>
-    const mdItalicMatch = part.match(/^\*([^\*\n]+?)\*$/);
+    const mdItalicMatch = part.match(/^\*([\s\S]+?)\*$/);
     const emMatch = part.match(/^<em(?:\s+[^>]*)?>([\s\S]*?)<\/em>$/i);
     const iMatch = part.match(/^<i(?:\s+[^>]*)?>([\s\S]*?)<\/i>$/i);
 
@@ -88,13 +95,32 @@ export const renderInlineMarkdown = (text?: string): React.ReactNode => {
       );
     }
 
+    // Underline: <u>text</u>
+    const uMatch = part.match(/^<u(?:\s+[^>]*)?>([\s\S]*?)<\/u>$/i);
+    if (uMatch) {
+      return (
+        <u key={index} className="underline">
+          {renderInlineMarkdown(uMatch[1])}
+        </u>
+      );
+    }
+
+    // Strikethrough: <s>, <del>, <strike>
+    const strikeMatch = part.match(/^<(?:s|del|strike)(?:\s+[^>]*)?>([\s\S]*?)<\/(?:s|del|strike)>$/i);
+    if (strikeMatch) {
+      return (
+        <s key={index} className="line-through">
+          {renderInlineMarkdown(strikeMatch[1])}
+        </s>
+      );
+    }
+
     return part;
   });
 };
 
 export const ArticleBody: React.FC<ArticleBodyProps> = ({
   post,
-  onSelectRelatedStory,
   showAds = true,
 }) => {
   const { language } = useLanguage();
@@ -112,21 +138,17 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
 
   let activeBlocks: GutenbergBlock[] = rawBlocks;
   if ((rawBlocks.length === 0 || isOnlyPlaceholder) && hasFullContent && post.content) {
-    const paragraphs = post.content.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
-    if (paragraphs.length > 0) {
-      activeBlocks = paragraphs.map((p, idx) => {
-        let content = p;
-        if (language === 'en' && isHindiText(p)) {
-          content = getCachedTranslation(p, 'en', 'hi') || p;
-        } else if (language === 'hi' && !isHindiText(p)) {
-          content = getCachedTranslation(p, 'hi', 'en') || p;
-        }
-        return {
-          id: `content-p-${idx}`,
-          type: 'paragraph' as const,
-          content,
-        };
-      });
+    const fallbackBlocks = markdownContentToBlocks(post.content, 'content', (chunk) => {
+      if (language === 'en' && isHindiText(chunk)) {
+        return getCachedTranslation(chunk, 'en', 'hi') || chunk;
+      }
+      if (language === 'hi' && !isHindiText(chunk)) {
+        return getCachedTranslation(chunk, 'hi', 'en') || chunk;
+      }
+      return chunk;
+    });
+    if (fallbackBlocks.length > 0) {
+      activeBlocks = fallbackBlocks;
     }
   }
 
@@ -164,31 +186,70 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
             const isFirstParagraph = index === 0;
             const rawContent = block.content || '';
 
+            // Intentional blank line spacer
+            if (rawContent.trim() === '&nbsp;' || (!rawContent.replace(/\u00A0/g, '').trim() && rawContent.includes('\u00A0'))) {
+              return <p key={block.id} className="mb-6 min-h-[1.5rem]" aria-hidden="true">&nbsp;</p>;
+            }
+
+            // Check if chunk is an inline image markdown (in case reconstructed from content fallback)
+            const imgMatch = rawContent.trim().match(/^!\[([\s\S]*?)\]\(([\s\S]*?)\)$/);
+            if (imgMatch && isSafeUrl(imgMatch[2].trim(), true)) {
+              return (
+                <figure key={block.id} className="my-8">
+                  <div className="aspect-[16/9] overflow-hidden rounded-sm bg-surface-container border border-border-subtle">
+                    <img
+                      src={getOptimizedImageUrl(imgMatch[2].trim(), 800)}
+                      alt={imgMatch[1].trim() || 'Article visual'}
+                      onError={handleImageError}
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                    />
+                  </div>
+                </figure>
+              );
+            }
+
             // Check if chunk is actually an HTML heading tag (e.g. <h2 class="text-justify">...</h2>)
-            const hTagMatch = rawContent.match(/^<h([1-6])\s+[^>]*class=["']([^"']*text-(center|right|justify|left)[^"']*)["'][^>]*>([\s\S]*?)<\/h\1>$/i) ||
-              rawContent.match(/^<h([1-6])(?:\s+[^>]*)?>([\s\S]*?)<\/h\1>$/i);
+            const hTagMatch = rawContent.trim().match(/^<h([1-6])\s+[^>]*class=["']([^"']*text-(center|right|justify|left)[^"']*)["'][^>]*>([\s\S]*?)<\/h\1>$/i) ||
+              rawContent.trim().match(/^<h([1-6])(?:\s+[^>]*)?>([\s\S]*?)<\/h\1>$/i);
             if (hTagMatch) {
               const level = parseInt(hTagMatch[1], 10);
               const alignMatch = hTagMatch[0].match(/text-(center|right|justify|left)/i);
               const alignClass = alignMatch ? `text-${alignMatch[1].toLowerCase()}` : '';
-              const innerText = hTagMatch[3] || hTagMatch[2];
+              const innerText = hTagMatch[4] || hTagMatch[2];
               return level === 3 ? (
-                <h3 key={block.id} className={`font-serif text-xl sm:text-2xl font-bold text-ink mt-8 mb-3 ${alignClass}`}>
-                  {renderInlineMarkdown(cleanParagraphFlow(innerText))}
+                <h3 key={block.id} className={`font-serif text-xl sm:text-2xl font-bold text-ink mt-8 mb-3 whitespace-pre-wrap ${alignClass}`}>
+                  {renderInlineMarkdown(innerText)}
                 </h3>
               ) : (
-                <h2 key={block.id} className={`font-serif text-2xl sm:text-3xl font-bold text-ink mt-10 mb-4 ${alignClass}`}>
-                  {renderInlineMarkdown(cleanParagraphFlow(innerText))}
+                <h2 key={block.id} className={`font-serif text-2xl sm:text-3xl font-bold text-ink mt-10 mb-4 whitespace-pre-wrap ${alignClass}`}>
+                  {renderInlineMarkdown(innerText)}
                 </h2>
+              );
+            }
+
+            // Check if chunk is an HTML blockquote
+            const bqTagMatch = rawContent.trim().match(/^<blockquote(?:\s+[^>]*)?>([\s\S]*?)<\/blockquote>$/i);
+            if (bqTagMatch) {
+              const alignMatch = rawContent.match(/text-(center|right|justify|left)/i);
+              const alignClass = alignMatch ? `text-${alignMatch[1].toLowerCase()}` : '';
+              return (
+                <PullQuote
+                  key={block.id}
+                  content={bqTagMatch[1]}
+                  author={block.author}
+                  citation={block.citation}
+                  alignClass={alignClass}
+                />
               );
             }
 
             // Check if paragraph has text alignment wrapper (e.g. <p class="text-center">...</p>)
             let alignClass = '';
             let content = rawContent;
-            const pAlignMatch = rawContent.match(/^<p\s+[^>]*class=["']([^"']*text-(center|right|justify|left)[^"']*)["'][^>]*>([\s\S]*?)<\/p>$/i);
+            const pAlignMatch = rawContent.trim().match(/^<p\s+[^>]*class=["']([^"']*text-(center|right|justify|left)[^"']*)["'][^>]*>([\s\S]*?)<\/p>$/i);
             if (pAlignMatch) {
-              const align = pAlignMatch[2];
+              const align = pAlignMatch[2].toLowerCase();
               if (align === 'center') alignClass = 'text-center';
               else if (align === 'right') alignClass = 'text-right';
               else if (align === 'justify') alignClass = 'text-justify';
@@ -196,34 +257,18 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
               content = pAlignMatch[3];
             }
 
-            // If a paragraph contains bullet items (e.g. lines starting with '- ' or '* ')
-            const lines = content.split('\n').map(l => l.trim()).filter(Boolean);
-            const isBulletGroup = lines.length > 1 && lines.every(l => /^[-*]\s+/.test(l));
-
-            if (isBulletGroup) {
-              return (
-                <ul key={block.id} className="list-disc list-outside pl-6 sm:pl-8 mb-6 space-y-2 text-base sm:text-lg text-ink-secondary leading-relaxed">
-                  {lines.map((line, lIdx) => (
-                    <li key={lIdx}>
-                      {renderInlineMarkdown(line.replace(/^[-*]\s+/, ''))}
-                    </li>
-                  ))}
-                </ul>
-              );
-            }
-
-            const cleanContent = cleanParagraphFlow(content);
+            const startsWithLetter = /^[\p{L}]/u.test(content.replace(/<[^>]+>/g, '').trimStart());
 
             return (
               <p
                 key={block.id}
-                className={`text-base sm:text-lg text-ink-secondary mb-6 leading-relaxed ${alignClass} ${
-                  isFirstParagraph && !alignClass
+                className={`text-base sm:text-lg text-ink-secondary mb-6 leading-relaxed whitespace-pre-wrap ${alignClass} ${
+                  isFirstParagraph && !alignClass && startsWithLetter
                     ? 'first-letter:font-serif first-letter:text-4xl sm:first-letter:text-5xl first-letter:font-bold first-letter:text-primary first-letter:mr-2 sm:first-letter:mr-3 first-letter:float-left first-letter:leading-none'
                     : ''
                 }`}
               >
-                {renderInlineMarkdown(cleanContent)}
+                {renderInlineMarkdown(content)}
               </p>
             );
           }
@@ -231,39 +276,54 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
           case 'heading': {
             let headingContent = block.content || '';
             let alignClass = '';
-            const hAlignMatch = headingContent.match(/^<h[1-6]\s+[^>]*class=["']([^"']*text-(center|right|justify|left)[^"']*)["'][^>]*>([\s\S]*?)<\/h[1-6]>$/i);
+            const hAlignMatch = headingContent.trim().match(/^<h[1-6]\s+[^>]*class=["']([^"']*text-(center|right|justify|left)[^"']*)["'][^>]*>([\s\S]*?)<\/h[1-6]>$/i);
             if (hAlignMatch) {
-              const align = hAlignMatch[2];
+              const align = hAlignMatch[2].toLowerCase();
               if (align === 'center') alignClass = 'text-center';
               else if (align === 'right') alignClass = 'text-right';
               else if (align === 'justify') alignClass = 'text-justify';
+              else if (align === 'left') alignClass = 'text-left';
               headingContent = hAlignMatch[3];
             }
 
             const parsedHeading = renderInlineMarkdown(headingContent);
             if (block.level === 3) {
               return (
-                <h3 key={block.id} className={`font-serif text-xl sm:text-2xl font-bold text-ink mt-8 mb-3 ${alignClass}`}>
+                <h3 key={block.id} className={`font-serif text-xl sm:text-2xl font-bold text-ink mt-8 mb-3 whitespace-pre-wrap ${alignClass}`}>
                   {parsedHeading}
                 </h3>
               );
             }
             return (
-              <h2 key={block.id} className={`font-serif text-2xl sm:text-3xl font-bold text-ink mt-10 mb-4 border-b border-border-subtle pb-2 ${alignClass}`}>
+              <h2 key={block.id} className={`font-serif text-2xl sm:text-3xl font-bold text-ink mt-10 mb-4 border-b border-border-subtle pb-2 whitespace-pre-wrap ${alignClass}`}>
                 {parsedHeading}
               </h2>
             );
           }
 
           case 'list': {
-            const listItems = block.items && block.items.length > 0 
-              ? block.items 
-              : (block.content ? block.content.split('\n').map(l => l.replace(/^[-*]\s+/, '').trim()).filter(Boolean) : []);
+            const rawLines = block.content ? block.content.split('\n').map(l => l.trim()).filter(Boolean) : [];
+            const isOrdered = Boolean(block.ordered) || (rawLines.length > 0 && rawLines.every(l => /^\d+\.\s+/.test(l)));
+            const listItems = block.items && block.items.length > 0
+              ? block.items
+              : rawLines.map(l => l.replace(/^([-*]|\d+\.)\s+/, '').trim()).filter(Boolean);
+
+            if (isOrdered) {
+              return (
+                <ol key={block.id} className="list-decimal list-outside pl-6 sm:pl-8 mb-6 space-y-2 text-base sm:text-lg text-ink-secondary leading-relaxed">
+                  {listItems.map((item, iIdx) => (
+                    <li key={iIdx} className="whitespace-pre-wrap">
+                      {renderInlineMarkdown(item)}
+                    </li>
+                  ))}
+                </ol>
+              );
+            }
 
             return (
               <ul key={block.id} className="list-disc list-outside pl-6 sm:pl-8 mb-6 space-y-2 text-base sm:text-lg text-ink-secondary leading-relaxed">
                 {listItems.map((item, iIdx) => (
-                  <li key={iIdx}>
+                  <li key={iIdx} className="whitespace-pre-wrap">
                     {renderInlineMarkdown(item)}
                   </li>
                 ))}
@@ -278,12 +338,24 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
           }
 
           case 'pullquote': {
+            let quoteContent = block.content || '';
+            let alignClass = '';
+            const qAlignMatch = quoteContent.trim().match(/^<blockquote\s+[^>]*class=["']([^"']*text-(center|right|justify|left)[^"']*)["'][^>]*>([\s\S]*?)<\/blockquote>$/i);
+            if (qAlignMatch) {
+              const align = qAlignMatch[2].toLowerCase();
+              if (align === 'center') alignClass = 'text-center';
+              else if (align === 'right') alignClass = 'text-right';
+              else if (align === 'justify') alignClass = 'text-justify';
+              else if (align === 'left') alignClass = 'text-left';
+              quoteContent = qAlignMatch[3];
+            }
             return (
               <PullQuote
                 key={block.id}
-                content={block.content || ''}
+                content={quoteContent}
                 author={block.author}
                 citation={block.citation}
+                alignClass={alignClass}
               />
             );
           }

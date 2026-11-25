@@ -2,6 +2,7 @@ import { WpPost, WpVideo, WpAuthor, GutenbergBlock } from '../types/wordpress';
 import { Language } from '../i18n/translations';
 import { mockAuthors } from '../data/mockWpData';
 import { slugifyText } from '../utils/slugify';
+import { markdownContentToBlocks } from '../utils/editorFormatting';
 
 export interface SupportedLanguageInfo {
   code: Language;
@@ -224,10 +225,17 @@ function protectFormatting(text: string): { protectedText: string; tokens: Prote
     return placeholder;
   });
 
-  // 3. Protect bold **text**
-  protectedText = protectedText.replace(/\*\*([^*]+)\*\*/g, (_match, inner) => {
+  // 3. Protect bold **text** (including multiline)
+  protectedText = protectedText.replace(/\*\*((?:[^*]|\*(?!\*))+?)\*\*/g, (_match, inner) => {
     const placeholder = `⟦BLD_${tokenCounter++}⟧`;
     tokens[placeholder] = `**${inner}**`;
+    return placeholder;
+  });
+
+  // 4. Protect HTML formatting tags (<b>, <strong>, <i>, <em>, <u>, <s>, <del>, <br>, <p class=...>, <h2 class=...>, etc.)
+  protectedText = protectedText.replace(/<\/?(?:b|strong|i|em|u|s|del|strike|br|p|h[1-6]|blockquote)(?:\s+[^>]*)?>/gi, (match) => {
+    const placeholder = `⟦TAG_${tokenCounter++}⟧`;
+    tokens[placeholder] = match;
     return placeholder;
   });
 
@@ -889,16 +897,16 @@ export const getLocalizedPost = (post: WpPost, lang: Language): WpPost => {
         return updatedBlock;
       });
     } else if (!hasPreHindiBlocks && post.content && typeof post.content === 'string') {
-      const paragraphs = post.content.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-      if (paragraphs.length > 0) {
-        blocks = paragraphs.map((p, idx) => {
-          if (!isHindiText(p)) {
-            const cached = getCachedTranslation(p, 'hi', 'en');
-            if (cached) return { id: `hi-p-${idx}`, type: 'paragraph' as const, content: cached };
-            enqueueTranslation(p, 'hi', 'en');
-          }
-          return { id: `hi-p-${idx}`, type: 'paragraph' as const, content: p };
-        });
+      const parsedBlocks = markdownContentToBlocks(post.content, 'hi', (chunk) => {
+        if (!isHindiText(chunk)) {
+          const cached = getCachedTranslation(chunk, 'hi', 'en');
+          if (cached) return cached;
+          enqueueTranslation(chunk, 'hi', 'en');
+        }
+        return chunk;
+      });
+      if (parsedBlocks.length > 0) {
+        blocks = parsedBlocks;
       }
     }
 
@@ -982,16 +990,16 @@ export const getLocalizedPost = (post: WpPost, lang: Language): WpPost => {
       return updatedBlock;
     });
   } else if (post.content && typeof post.content === 'string') {
-    const paragraphs = post.content.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-    if (paragraphs.length > 0) {
-      blocks = paragraphs.map((p, idx) => {
-        if (isHindiText(p)) {
-          const cached = getCachedTranslation(p, 'en', 'hi');
-          if (cached) return { id: `en-p-${idx}`, type: 'paragraph' as const, content: cached };
-          enqueueTranslation(p, 'en', 'hi');
-        }
-        return { id: `en-p-${idx}`, type: 'paragraph' as const, content: p };
-      });
+    const parsedBlocks = markdownContentToBlocks(post.content, 'en', (chunk) => {
+      if (isHindiText(chunk)) {
+        const cached = getCachedTranslation(chunk, 'en', 'hi');
+        if (cached) return cached;
+        enqueueTranslation(chunk, 'en', 'hi');
+      }
+      return chunk;
+    });
+    if (parsedBlocks.length > 0) {
+      blocks = parsedBlocks;
     }
   }
 
