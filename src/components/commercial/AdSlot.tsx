@@ -8,7 +8,8 @@ import {
   ActiveAdPlacement, 
   getAdSenseSettings, 
   AdSenseSettings,
-  isZoneVisible
+  isZoneVisible,
+  isValidAdSenseSlotId
 } from '../../services/adService';
 import { DEFAULT_FALLBACK_IMAGE } from '../../utils/imageFallback';
 
@@ -94,12 +95,30 @@ export const AdSlot: React.FC<AdSlotProps> = ({
 
   // Check if slot was explicitly closed/disabled in database or admin
   const isExplicitlyDisabled = Boolean((directAd as any)?.isExplicitlyDisabled) || !isZoneVisible(zone);
+  const hasDirectCreative = Boolean(
+    directAd &&
+    !(directAd as any)?.isExplicitlyDisabled &&
+    (
+      (directAd.mediaUrl && directAd.mediaUrl.trim() !== '') ||
+      (directAd.creativeText && directAd.creativeText.trim() !== '') ||
+      (directAd.advertiserName && directAd.advertiserName.trim() !== '')
+    )
+  );
 
   // Determine AdSense vs Direct priority
+  // Only allow manual AdSense <ins> rendering when BOTH a valid ca-pub clientId AND a verified non-placeholder slotId exist
   const zoneConfig = adSenseSettings.zones[zone];
   const isAdSenseGloballyEnabled = adSenseSettings.enabled;
-  const isAdSenseZoneEnabled = zoneConfig ? zoneConfig.enabled : true;
-  const canShowAdSense = !isExplicitlyDisabled && isAdSenseGloballyEnabled && isAdSenseZoneEnabled && !adSenseFailed;
+  const hasValidClientId = /^ca-pub-\d{16}$/.test((adSenseSettings.clientId || '').trim());
+  const hasRealSlotId = isValidAdSenseSlotId(zoneConfig?.slotId);
+  const isAdSenseZoneEnabled = zoneConfig ? zoneConfig.enabled : false;
+  const canShowAdSense =
+    !isExplicitlyDisabled &&
+    isAdSenseGloballyEnabled &&
+    isAdSenseZoneEnabled &&
+    hasValidClientId &&
+    hasRealSlotId &&
+    !adSenseFailed;
 
   let shouldShowAdSense = false;
   if (!isExplicitlyDisabled) {
@@ -111,45 +130,69 @@ export const AdSlot: React.FC<AdSlotProps> = ({
       shouldShowAdSense = false;
     } else {
       // direct_first (default recommended): only show AdSense if no direct ad exists and slot is not disabled
-      shouldShowAdSense = !directAd && canShowAdSense;
+      shouldShowAdSense = !hasDirectCreative && canShowAdSense;
     }
   }
 
-  // Google AdSense Push Effect with React 18 Double-Push Protection
+  // Google AdSense Push Effect with React 18 Double-Push Protection & Consent Awareness
   useEffect(() => {
     if (shouldShowAdSense && insRef.current) {
-      const status = insRef.current.getAttribute('data-adsbygoogle-status');
+      const insEl = insRef.current;
+      const status = insEl.getAttribute('data-adsbygoogle-status');
       if (!status) {
         try {
+          // Respect saved advertising cookie consent if present
+          try {
+            const rawConsent = localStorage.getItem('np_cookie_consent_v1');
+            if (rawConsent) {
+              const parsed = JSON.parse(rawConsent);
+              if (parsed && parsed.advertising === false) {
+                ((window as any).adsbygoogle = (window as any).adsbygoogle || []).requestNonPersonalizedAds = 1;
+              }
+            }
+          } catch {}
           ((window as any).adsbygoogle = (window as any).adsbygoogle || []).push({});
         } catch (err) {
           console.warn('[AdSense] Push notice for zone', zone, err);
+          setAdSenseFailed(true);
         }
       }
 
-      // Fallback monitor: if AdSense is blocked by ad-blocker or unfilled after 2.5s, fallback to direct ad
-      const timer = setTimeout(() => {
-        if (insRef.current) {
-          const isUnfilled = insRef.current.getAttribute('data-ad-status') === 'unfilled';
-          const hasChildren = insRef.current.children.length > 0;
-          if (isUnfilled || (!hasChildren && !(window as any).adsbygoogle)) {
+      // Immediately collapse if Google marks the unit unfilled
+      let observer: MutationObserver | null = null;
+      if (typeof MutationObserver !== 'undefined') {
+        observer = new MutationObserver(() => {
+          if (insEl.getAttribute('data-ad-status') === 'unfilled') {
             setAdSenseFailed(true);
           }
+        });
+        observer.observe(insEl, { attributes: true, attributeFilter: ['data-ad-status'] });
+      }
+
+      // Fallback monitor: if AdSense is blocked by ad-blocker or unfilled after 2.5s, collapse cleanly
+      const timer = setTimeout(() => {
+        const isUnfilled = insEl.getAttribute('data-ad-status') === 'unfilled';
+        const hasChildren = insEl.children.length > 0;
+        if (isUnfilled || (!hasChildren && !(window as any).adsbygoogle)) {
+          setAdSenseFailed(true);
         }
       }, 2500);
 
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        observer?.disconnect();
+      };
     }
   }, [shouldShowAdSense, zone]);
 
   // Notify parent grid/layout ONLY when loading has completed and no active ad exists
   useEffect(() => {
     if (!isLoading) {
-      if (isExplicitlyDisabled || (!shouldShowAdSense && (!directAd || (directAd as any)?.isExplicitlyDisabled))) {
+      if (isExplicitlyDisabled || (!shouldShowAdSense && !hasDirectCreative)) {
         onUnavailable?.();
       }
     }
-  }, [isLoading, isExplicitlyDisabled, shouldShowAdSense, directAd, onUnavailable]);
+  }, [isLoading, isExplicitlyDisabled, shouldShowAdSense, hasDirectCreative, onUnavailable]);
 
   // While loading initial ad data, return null
   if (isLoading) {
@@ -161,8 +204,8 @@ export const AdSlot: React.FC<AdSlotProps> = ({
     return null;
   }
 
-  // Strictly enforce: if no AdSense and no active direct ad placement, do NOT render anything!
-  if (!shouldShowAdSense && (!directAd || (directAd as any)?.isExplicitlyDisabled)) {
+  // Strictly enforce: if no AdSense and no active direct ad placement, return null (zero empty boxes!)
+  if (!shouldShowAdSense && !hasDirectCreative) {
     return null;
   }
 
@@ -216,17 +259,17 @@ export const AdSlot: React.FC<AdSlotProps> = ({
   /* ======================================================================
      CASE 1: Render Google AdSense Unit
      ====================================================================== */
-  if (shouldShowAdSense) {
+  if (shouldShowAdSense && zoneConfig && isValidAdSenseSlotId(zoneConfig.slotId)) {
     const isCard = variant === 'card' || variant === 'sidebar';
     return (
       <div
-        className={`bg-white dark:bg-surface-lowest border border-border-subtle rounded-md p-4 sm:p-5 shadow-xs transition-all ${
-          isCard ? 'h-full flex flex-col justify-between min-h-[340px]' : 'min-h-[120px] w-full max-w-[970px] mx-auto'
+        className={`bg-white dark:bg-surface-lowest border border-border-subtle rounded-md p-3 sm:p-4 shadow-xs transition-all ${
+          isCard ? 'h-full flex flex-col justify-between' : 'w-full max-w-[970px] mx-auto'
         } ${className}`}
         data-slot={zone}
         data-provider="adsense"
       >
-        <div className="flex items-center justify-between text-[10px] sm:text-xs uppercase font-bold text-ink-muted tracking-wider pb-2.5 border-b border-border-subtle mb-3">
+        <div className="flex items-center justify-between text-[10px] sm:text-xs uppercase font-bold text-ink-muted tracking-wider pb-2 border-b border-border-subtle mb-2.5">
           <span className="text-secondary-gold font-sans font-bold flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-secondary-gold inline-block"></span>
             {isHindi ? 'प्रायोजित साझेदार' : 'SPONSORED PARTNER'}
@@ -241,10 +284,10 @@ export const AdSlot: React.FC<AdSlotProps> = ({
           <ins
             ref={insRef}
             className="adsbygoogle block w-full text-center"
-            style={{ display: 'block', minHeight: isCard ? '280px' : '90px' }}
+            style={{ display: 'block' }}
             data-ad-client={adSenseSettings.clientId}
-            data-ad-slot={zoneConfig?.slotId || '1029384756'}
-            data-ad-format={zoneConfig?.format || (isCard ? 'rectangle' : 'auto')}
+            data-ad-slot={zoneConfig.slotId}
+            data-ad-format={zoneConfig.format || (isCard ? 'rectangle' : 'auto')}
             data-full-width-responsive="true"
             data-ad-test={adSenseSettings.testMode ? 'on' : undefined}
           />

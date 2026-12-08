@@ -30,6 +30,7 @@ import {
   getAdSenseSettings, 
   saveAdSenseSettings, 
   DEFAULT_ADSENSE_SETTINGS, 
+  isValidAdSenseSlotId,
   getAdsVisibility, 
   toggleZoneVisibility, 
   toggleMasterAds, 
@@ -1044,6 +1045,67 @@ export const AdManagerView: React.FC = () => {
                 <option value="direct_only">Direct Ads Only (Disable AdSense)</option>
                 <option value="adsense_only">AdSense Only (Disable Direct Ads)</option>
               </select>
+            </div>
+
+            <div className="p-3.5 bg-sky-50 border border-sky-200 rounded-xl text-[11px] text-sky-900 space-y-1">
+              <div className="font-bold">Google Auto Ads & Manual Ad Units</div>
+              <p className="text-sky-800/90 leading-relaxed">
+                Google Auto Ads runs automatically via <code className="font-mono">adsbygoogle.js</code> once approved. Manual <code className="font-mono">&lt;ins&gt;</code> ad units only render on the public site when a verified numeric AdSense Ad Unit Slot ID is saved below; unconfigured slots collapse cleanly to keep the reading layout ad-clutter free.
+              </p>
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1.5">
+                Manual Zone Slot IDs (Optional)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {['A1', 'A2', 'A3', 'A4', 'A5', 'A7'].map((zoneKey) => {
+                  const zConf = adSenseConfig.zones[zoneKey] || { enabled: false, slotId: '', format: 'auto' };
+                  const hasValid = isValidAdSenseSlotId(zConf.slotId);
+                  return (
+                    <div key={zoneKey} className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-800">{zoneKey} • {POSITION_MAP[zoneKey]?.name || zoneKey}</span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(zConf.enabled && hasValid)}
+                          disabled={!hasValid}
+                          onChange={(e) =>
+                            setAdSenseConfig((prev) => ({
+                              ...prev,
+                              zones: {
+                                ...prev.zones,
+                                [zoneKey]: { ...zConf, enabled: e.target.checked },
+                              },
+                            }))
+                          }
+                          title={hasValid ? 'Enable manual AdSense slot' : 'Enter a valid 8-14 digit numeric AdSense slot ID first'}
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={zConf.slotId}
+                        onChange={(e) => {
+                          const val = e.target.value.replace(/[^\d]/g, '').slice(0, 14);
+                          setAdSenseConfig((prev) => ({
+                            ...prev,
+                            zones: {
+                              ...prev.zones,
+                              [zoneKey]: {
+                                ...zConf,
+                                slotId: val,
+                                enabled: isValidAdSenseSlotId(val),
+                              },
+                            },
+                          }));
+                        }}
+                        placeholder="Numeric Ad Unit ID (e.g. 1234567890)"
+                        className="w-full bg-white border border-slate-200 px-2.5 py-1.5 rounded-lg font-mono text-[11px] text-slate-900"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

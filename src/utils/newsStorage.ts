@@ -448,3 +448,79 @@ export const deleteStoredVideo = (videoId: string): WpVideo[] => {
     return mockVideos;
   }
 };
+
+/* ======================================================================
+   Reader Saved Stories / Bookmarks Persistence (localStorage)
+   ====================================================================== */
+const BOOKMARKS_STORAGE_KEY = 'np_news_bookmarks_v1';
+export const BOOKMARKS_UPDATED_EVENT = 'np_bookmarks_updated';
+
+const dispatchBookmarksUpdated = (): void => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(BOOKMARKS_UPDATED_EVENT));
+  }
+};
+
+export const getBookmarkedPosts = (): WpPost[] => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((p): p is WpPost => Boolean(p && (p.id || p.slug) && p.title));
+  } catch {
+    return [];
+  }
+};
+
+export const isPostBookmarked = (postIdOrSlug?: string): boolean => {
+  if (!postIdOrSlug) return false;
+  const bookmarks = getBookmarkedPosts();
+  return bookmarks.some((b) => b.id === postIdOrSlug || b.slug === postIdOrSlug);
+};
+
+export const toggleBookmarkPost = (post: WpPost): { bookmarked: boolean; bookmarks: WpPost[] } => {
+  const current = getBookmarkedPosts();
+  const exists = current.some((b) => b.id === post.id || (post.slug && b.slug === post.slug));
+
+  let updated: WpPost[];
+  let bookmarked: boolean;
+
+  if (exists) {
+    updated = current.filter((b) => b.id !== post.id && (!post.slug || b.slug !== post.slug));
+    bookmarked = false;
+  } else {
+    const snapshot: WpPost = {
+      ...post,
+      // Avoid storing huge body arrays in bookmark index if present; article page re-fetches full body by slug
+      blocks: Array.isArray(post.blocks) ? post.blocks.slice(0, 1) : [],
+      blocksHi: undefined,
+      content: undefined,
+    };
+    updated = [snapshot, ...current].slice(0, 50);
+    bookmarked = true;
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(updated));
+    } catch {}
+    dispatchBookmarksUpdated();
+  }
+
+  return { bookmarked, bookmarks: updated };
+};
+
+export const removeBookmarkedPost = (postIdOrSlug: string): WpPost[] => {
+  const current = getBookmarkedPosts();
+  const updated = current.filter((b) => b.id !== postIdOrSlug && b.slug !== postIdOrSlug);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(updated));
+    } catch {}
+    dispatchBookmarksUpdated();
+  }
+  return updated;
+};
+

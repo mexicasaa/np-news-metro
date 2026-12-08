@@ -16,7 +16,6 @@ import { LatestNewsRow } from '../components/cards/LatestNewsRow';
 import { RankingItem } from '../components/cards/RankingItem';
 import { VideoCard } from '../components/cards/VideoCard';
 import { AdSlot } from '../components/commercial/AdSlot';
-import { AdGridRow } from '../components/commercial/AdGridRow';
 import { NewsletterModule } from '../components/common/NewsletterModule';
 import { MetromatPoll } from '../components/common/MetromatPoll';
 import { useLanguage } from '../context/LanguageContext';
@@ -188,11 +187,10 @@ export const Homepage: React.FC<HomepageProps> = ({
         </div>
       </section>
 
-      {/* Row 2 in Wireframe: Homepage Upper Ad Strip (4 Ads Grid below Hero & Editor's Picks) */}
+      {/* Homepage Upper Responsive Sponsor Slot (max 1 tasteful unit) */}
       {showAds && (
-        <AdGridRow
-          zones={['A2', 'H1_2', 'H1_3', 'H1_4']}
-          id="homepage-upper-ad-strip"
+        <AdSlot
+          zone="A2"
           className="my-4 sm:my-6"
         />
       )}
@@ -211,13 +209,14 @@ export const Homepage: React.FC<HomepageProps> = ({
                   {t.latestNewsWire}
                 </h2>
               </div>
-              <button
-                onClick={() => onSelectCategory('latest')}
+              <a
+                href="/latest"
+                onClick={(e) => { e.preventDefault(); onSelectCategory('latest'); }}
                 className="text-xs font-bold uppercase tracking-wider text-primary hover:text-secondary flex items-center gap-1 transition-colors"
               >
                 <span>{t.viewAllUpdates}</span>
                 <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+              </a>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
@@ -253,13 +252,14 @@ export const Homepage: React.FC<HomepageProps> = ({
                   {t.mostReadAcrossIndia}
                 </h2>
               </div>
-              <button
-                onClick={onNavigateTrending}
+              <a
+                href="/trending"
+                onClick={(e) => { e.preventDefault(); onNavigateTrending(); }}
                 className="text-xs font-bold uppercase tracking-wider text-secondary hover:text-primary flex items-center gap-1 transition-colors cursor-pointer"
               >
                 <span>{t.top10List}</span>
                 <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+              </a>
             </div>
 
             {/* Single Unified Card */}
@@ -285,13 +285,14 @@ export const Homepage: React.FC<HomepageProps> = ({
               {t.indiaPolitics}
             </h2>
           </div>
-          <button
-            onClick={() => onSelectCategory('politics')}
+          <a
+            href="/category/politics"
+            onClick={(e) => { e.preventDefault(); onSelectCategory('politics'); }}
             className="text-xs font-bold uppercase tracking-wider text-primary hover:underline flex items-center gap-1"
           >
             <span>{t.viewAllPolitics}</span>
             <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          </a>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -315,13 +316,14 @@ export const Homepage: React.FC<HomepageProps> = ({
               {t.businessMarketsEconomy}
             </h2>
           </div>
-          <button
-            onClick={() => onSelectCategory('business')}
+          <a
+            href="/category/business"
+            onClick={(e) => { e.preventDefault(); onSelectCategory('business'); }}
             className="text-xs font-bold uppercase tracking-wider text-secondary hover:text-primary flex items-center gap-1 cursor-pointer"
           >
             <span>{t.viewAllBusiness}</span>
             <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          </a>
         </div>
 
         {/* Balanced 3-Column Business Grid */}
@@ -354,13 +356,14 @@ export const Homepage: React.FC<HomepageProps> = ({
             </div>
           </div>
 
-          <button
-            onClick={onNavigateVideos}
+          <a
+            href="/videos"
+            onClick={(e) => { e.preventDefault(); onNavigateVideos(); }}
             className="self-start sm:self-auto bg-slate-900 hover:bg-editorial-red text-white text-xs font-bold uppercase tracking-wider px-3.5 py-1.5 rounded-sm border border-slate-700 transition-colors flex items-center gap-1.5 flex-shrink-0 cursor-pointer shadow-sm"
           >
             <span>{t.videoHub}</span>
             <ChevronRight className="w-3.5 h-3.5" />
-          </button>
+          </a>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -374,11 +377,10 @@ export const Homepage: React.FC<HomepageProps> = ({
         </div>
       </section>
 
-      {/* Row 7 in Wireframe: Homepage Lower Ad Strip (4 Ads Grid below Multimedia Video Theater) */}
+      {/* Homepage Lower Responsive Sponsor Slot (max 1 tasteful unit) */}
       {showAds && (
-        <AdGridRow
-          zones={['A5', 'A6', 'H2_3', 'A8']}
-          id="homepage-lower-ad-strip"
+        <AdSlot
+          zone="A5"
           className="my-6 sm:my-8"
         />
       )}
@@ -395,13 +397,14 @@ export const Homepage: React.FC<HomepageProps> = ({
                   {t.techDeepTech}
                 </h2>
               </div>
-              <button
-                onClick={() => onSelectCategory('technology')}
+              <a
+                href="/category/technology"
+                onClick={(e) => { e.preventDefault(); onSelectCategory('technology'); }}
                 className="text-xs font-bold uppercase tracking-wider text-primary hover:underline flex items-center gap-1 cursor-pointer"
               >
                 <span>{t.moreTech}</span>
                 <ArrowRight className="w-3 h-3" />
-              </button>
+              </a>
             </div>
             <div className="space-y-4">
               {displayTechPosts.slice(0, 2).map((post) => (
@@ -424,13 +427,14 @@ export const Homepage: React.FC<HomepageProps> = ({
                   {t.worldDiplomacy}
                 </h2>
               </div>
-              <button
-                onClick={() => onSelectCategory('world')}
+              <a
+                href="/category/world"
+                onClick={(e) => { e.preventDefault(); onSelectCategory('world'); }}
                 className="text-xs font-bold uppercase tracking-wider text-secondary hover:text-primary flex items-center gap-1 cursor-pointer"
               >
                 <span>{t.moreWorld}</span>
                 <ArrowRight className="w-3 h-3" />
-              </button>
+              </a>
             </div>
             <div className="space-y-4">
               {displayWorldPosts.slice(0, 2).map((post) => (
@@ -455,13 +459,14 @@ export const Homepage: React.FC<HomepageProps> = ({
               {isHindi ? 'मैट्रो मत — विचार एवं जनमत' : 'Metromat — Editorial & Public Pulse'}
             </h2>
           </div>
-          <button
-            onClick={() => onSelectCategory('opinion')}
+          <a
+            href="/metromat"
+            onClick={(e) => { e.preventDefault(); onSelectCategory('metromat'); }}
             className="text-xs font-bold uppercase tracking-wider text-primary hover:underline flex items-center gap-1 cursor-pointer"
           >
             <span>{isHindi ? 'सभी मत देखें' : 'View All Metromat'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          </a>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

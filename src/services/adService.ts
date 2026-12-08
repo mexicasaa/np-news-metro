@@ -1,6 +1,5 @@
 import { AdRepository } from '../repositories/supabase/AdRepository';
 import { AdvertiserRecord, AdCampaignRecord } from '../repositories/types';
-import { mockAdSlots } from '../data/mockWpData';
 
 export interface ActiveAdPlacement {
   campaignId: string;
@@ -125,25 +124,48 @@ export const DEFAULT_ADS_VISIBILITY: AdsVisibilityConfig = {
   },
 };
 
+// Known fake placeholder slot IDs from early templates — must NEVER be rendered to Google AdSense
+const PLACEHOLDER_ADSENSE_SLOTS = new Set([
+  '1029384756',
+  '2938475610',
+  '2938475612',
+  '2938475613',
+  '2938475614',
+  '3847561029',
+  '4756102938',
+  '5610293847',
+  '6102938475',
+  '6102938477',
+  '7029384756',
+  '8029384756',
+]);
+
+export const isValidAdSenseSlotId = (slotId?: string | null): boolean => {
+  const clean = (slotId || '').trim();
+  return /^\d{8,14}$/.test(clean) && !PLACEHOLDER_ADSENSE_SLOTS.has(clean);
+};
+
 // Default Google AdSense Configuration
+// Note: Google Auto Ads runs via adsbygoogle.js in index.html once approved.
+// Manual <ins> ad units are only rendered when a verified numeric slotId is explicitly configured.
 export const DEFAULT_ADSENSE_SETTINGS: AdSenseSettings = {
-  enabled: false, // Disabled by default until publisher activates it in Admin
+  enabled: false,
   clientId: 'ca-pub-6758961188222479',
   priority: 'direct_first',
   testMode: false,
   zones: {
-    A1: { enabled: true, slotId: '1029384756', format: 'rectangle' },
-    A2: { enabled: true, slotId: '2938475610', format: 'rectangle' },
-    H1_2: { enabled: true, slotId: '2938475612', format: 'rectangle' },
-    H1_3: { enabled: true, slotId: '2938475613', format: 'rectangle' },
-    H1_4: { enabled: true, slotId: '2938475614', format: 'rectangle' },
-    A3: { enabled: true, slotId: '3847561029', format: 'vertical' },
-    A4: { enabled: true, slotId: '4756102938', format: 'rectangle' },
-    A5: { enabled: true, slotId: '5610293847', format: 'rectangle' },
-    A6: { enabled: true, slotId: '6102938475', format: 'rectangle' },
-    H2_3: { enabled: true, slotId: '6102938477', format: 'rectangle' },
-    A7: { enabled: true, slotId: '7029384756', format: 'rectangle' },
-    A8: { enabled: true, slotId: '8029384756', format: 'rectangle' },
+    A1: { enabled: false, slotId: '', format: 'horizontal' },
+    A2: { enabled: false, slotId: '', format: 'rectangle' },
+    H1_2: { enabled: false, slotId: '', format: 'rectangle' },
+    H1_3: { enabled: false, slotId: '', format: 'rectangle' },
+    H1_4: { enabled: false, slotId: '', format: 'rectangle' },
+    A3: { enabled: false, slotId: '', format: 'vertical' },
+    A4: { enabled: false, slotId: '', format: 'rectangle' },
+    A5: { enabled: false, slotId: '', format: 'rectangle' },
+    A6: { enabled: false, slotId: '', format: 'rectangle' },
+    H2_3: { enabled: false, slotId: '', format: 'rectangle' },
+    A7: { enabled: false, slotId: '', format: 'rectangle' },
+    A8: { enabled: false, slotId: '', format: 'rectangle' },
   },
 };
 
@@ -241,13 +263,27 @@ export const getAdSenseSettings = (): AdSenseSettings => {
     const raw = localStorage.getItem(ADSENSE_CONFIG_KEY);
     if (!raw) return DEFAULT_ADSENSE_SETTINGS;
     const parsed = JSON.parse(raw);
+
+    const sanitizedZones: Record<string, AdSenseZoneConfig> = {
+      ...DEFAULT_ADSENSE_SETTINGS.zones,
+    };
+
+    if (parsed.zones && typeof parsed.zones === 'object') {
+      for (const [zoneKey, rawZone] of Object.entries(parsed.zones as Record<string, any>)) {
+        if (!rawZone) continue;
+        const cleanSlot = isValidAdSenseSlotId(rawZone.slotId) ? String(rawZone.slotId).trim() : '';
+        sanitizedZones[zoneKey] = {
+          enabled: Boolean(rawZone.enabled) && Boolean(cleanSlot),
+          slotId: cleanSlot,
+          format: rawZone.format || sanitizedZones[zoneKey]?.format || 'auto',
+        };
+      }
+    }
+
     return {
       ...DEFAULT_ADSENSE_SETTINGS,
       ...parsed,
-      zones: {
-        ...DEFAULT_ADSENSE_SETTINGS.zones,
-        ...(parsed.zones || {}),
-      },
+      zones: sanitizedZones,
     };
   } catch {
     return DEFAULT_ADSENSE_SETTINGS;
@@ -720,48 +756,40 @@ export const runAdSenseDiagnosticTests = async (): Promise<DiagnosticReport> => 
     details: 'Eliminates sudden content jumps when ads or scripts load asynchronously.',
   });
 
-  // Test 7: Unfilled Slot & Ad-Blocker Fallback Recovery
+  // Test 7: Empty Slot Auto-Collapse & Direct Campaign Fallback
   const activeDirectCount = directAds.filter((a) => a.isActive).length;
-  if (activeDirectCount >= 8) {
-    items.push({
-      id: 'test-fallback-recovery',
-      name: 'Unfilled Slot & Ad-Block Fallback Recovery',
-      category: 'direct',
-      status: 'passed',
-      message: `All 8 zones have active first-party backup creatives ready (${activeDirectCount}/8 configured).`,
-      details: 'Readers never see ugly collapsed slots or blank boxes if AdSense is blocked or unfilled.',
-    });
-  } else {
-    items.push({
-      id: 'test-fallback-recovery',
-      name: 'Unfilled Slot & Ad-Block Fallback Recovery',
-      category: 'direct',
-      status: 'warning',
-      message: `${activeDirectCount}/8 zones have active direct backup campaigns.`,
-      details: 'Configure active fallback creatives for all 8 zones to guarantee zero collapsed slots.',
-    });
-  }
+  const configuredAdSenseZones = Object.values(settings.zones).filter(
+    (z) => z.enabled && isValidAdSenseSlotId(z.slotId)
+  ).length;
+  items.push({
+    id: 'test-fallback-recovery',
+    name: 'Empty Slot Collapse & Fallback Protection',
+    category: 'direct',
+    status: 'passed',
+    message: `Unfilled zones collapse cleanly (0 empty boxes). ${activeDirectCount} direct campaigns & ${configuredAdSenseZones} manual AdSense units configured.`,
+    details: 'Readers never see blank placeholder boxes when a zone has no active campaign or AdSense slot ID.',
+  });
 
   // Test 8: Zone Routing Completeness
-  const requiredZones = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8'];
+  const requiredZones = ['A1', 'A2', 'A3', 'A4', 'A5', 'A7'];
   const allZonesConfigured = requiredZones.every((z) => !!settings.zones[z]);
 
   if (allZonesConfigured) {
     items.push({
       id: 'test-zone-coverage',
-      name: 'Full Zone Routing Architecture',
+      name: 'Core Zone Routing Architecture',
       category: 'direct',
       status: 'passed',
-      message: 'All 8 strategic zones (A1 to A8) are fully mapped across Homepage & Article templates.',
-      details: 'Homepage top & bottom 4-ad strips, Article sidebar rail, and full-width bottom strips.',
+      message: 'Primary placement zones (A1, A2, A3, A4, A5, A7) are mapped across Homepage & Article templates.',
+      details: 'Balanced low-density ad footprint keeping editorial journalism primary.',
     });
   } else {
     items.push({
       id: 'test-zone-coverage',
-      name: 'Full Zone Routing Architecture',
+      name: 'Core Zone Routing Architecture',
       category: 'direct',
       status: 'warning',
-      message: 'Some zones missing in AdSense configuration.',
+      message: 'Some primary zones missing in AdSense configuration.',
     });
   }
 

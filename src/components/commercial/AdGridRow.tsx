@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AdSlot } from './AdSlot';
-import { isZoneVisible, getAdPlacement, getAdSenseSettings, ActiveAdPlacement } from '../../services/adService';
+import { isZoneVisible, getAdPlacement, getAdSenseSettings, isValidAdSenseSlotId, ActiveAdPlacement } from '../../services/adService';
 
 interface AdGridRowProps {
   zones: string[];
@@ -38,17 +38,34 @@ export const AdGridRow: React.FC<AdGridRowProps> = ({
           if (!isZoneVisible(zone)) return null;
 
           const placement = await getAdPlacement(zone);
-          if (placement && !(placement as any).isExplicitlyDisabled) {
-            return { zone, placement };
-          }
-
           if (placement && (placement as any).isExplicitlyDisabled) {
             return null;
           }
 
+          const hasDirectCreative = Boolean(
+            placement &&
+            (
+              (placement.mediaUrl && placement.mediaUrl.trim() !== '') ||
+              (placement.creativeText && placement.creativeText.trim() !== '') ||
+              (placement.advertiserName && placement.advertiserName.trim() !== '')
+            )
+          );
+
+          if (placement && hasDirectCreative) {
+            return { zone, placement };
+          }
+
           const zoneConfig = adsense.zones[zone];
-          const isZoneAdSenseEnabled = zoneConfig ? zoneConfig.enabled : true;
-          const canShowAdSense = adsense.enabled && isZoneAdSenseEnabled && adsense.priority !== 'direct_only';
+          const hasValidClientId = /^ca-pub-\d{16}$/.test((adsense.clientId || '').trim());
+          const hasRealSlotId = isValidAdSenseSlotId(zoneConfig?.slotId);
+          const isZoneAdSenseEnabled = zoneConfig ? zoneConfig.enabled : false;
+          const canShowAdSense =
+            adsense.enabled &&
+            isZoneAdSenseEnabled &&
+            hasValidClientId &&
+            hasRealSlotId &&
+            adsense.priority !== 'direct_only';
+
           if (canShowAdSense) {
             return {
               zone,

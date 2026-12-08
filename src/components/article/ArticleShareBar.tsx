@@ -21,6 +21,7 @@ import {
 } from '../../utils/shareUtils';
 import { ShareModal } from './ShareModal';
 import { recordPageView } from '../../services/metricsService';
+import { isPostBookmarked, toggleBookmarkPost, BOOKMARKS_UPDATED_EVENT } from '../../utils/newsStorage';
 
 interface ArticleShareBarProps {
   post?: WpPost;
@@ -44,9 +45,25 @@ export const ArticleShareBar: React.FC<ArticleShareBarProps> = ({
   onOpenComments,
 }) => {
   const [copied, setCopied] = useState(false);
-  const [bookmarked, setBookmarked] = useState(false);
+  const [bookmarked, setBookmarked] = useState<boolean>(() => isPostBookmarked(post?.id || post?.slug));
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const { t, isHindi } = useLanguage();
+
+  useEffect(() => {
+    setBookmarked(isPostBookmarked(post?.id || post?.slug));
+  }, [post?.id, post?.slug]);
+
+  useEffect(() => {
+    const syncBookmark = () => {
+      setBookmarked(isPostBookmarked(post?.id || post?.slug));
+    };
+    window.addEventListener(BOOKMARKS_UPDATED_EVENT, syncBookmark);
+    window.addEventListener('storage', syncBookmark);
+    return () => {
+      window.removeEventListener(BOOKMARKS_UPDATED_EVENT, syncBookmark);
+      window.removeEventListener('storage', syncBookmark);
+    };
+  }, [post?.id, post?.slug]);
 
   useEffect(() => {
     if (post?.id) {
@@ -187,14 +204,23 @@ export const ArticleShareBar: React.FC<ArticleShareBarProps> = ({
         {/* Right: Bookmark & Print */}
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
-            onClick={() => setBookmarked(!bookmarked)}
-            className={`p-1.5 rounded border transition-colors ${
+            type="button"
+            onClick={() => {
+              if (post) {
+                const res = toggleBookmarkPost(post);
+                setBookmarked(res.bookmarked);
+              } else {
+                setBookmarked(!bookmarked);
+              }
+            }}
+            className={`p-1.5 rounded border transition-colors cursor-pointer ${
               bookmarked
                 ? 'bg-secondary/10 border-secondary text-secondary'
                 : 'border-border-subtle text-ink-muted hover:bg-surface-container hover:text-ink'
             }`}
-            title={bookmarked ? (isHindi ? 'बुकमार्क में सहेजा गया' : 'Saved to Bookmarks') : (isHindi ? 'खबर को बाद में पढ़ने के लिए सहेजें' : 'Save Story for Later')}
-            aria-label={bookmarked ? (isHindi ? 'बुकमार्क में सहेजा गया' : 'Saved to Bookmarks') : (isHindi ? 'खबर को बाद में पढ़ने के लिए सहेजें' : 'Save Story for Later')}
+            title={bookmarked ? (isHindi ? 'बुकमार्क से हटाएं' : 'Remove from Saved Stories') : (isHindi ? 'खबर को बाद में पढ़ने के लिए सहेजें' : 'Save Story for Later')}
+            aria-label={bookmarked ? (isHindi ? 'बुकमार्क से हटाएं' : 'Remove from Saved Stories') : (isHindi ? 'खबर को बाद में पढ़ने के लिए सहेजें' : 'Save Story for Later')}
+            aria-pressed={bookmarked}
           >
             <Bookmark className={`w-4 h-4 ${bookmarked ? 'fill-current' : ''}`} />
           </button>

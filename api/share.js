@@ -1,7 +1,6 @@
 // @ts-nocheck
 import "./_suppressWarnings.js";
 import { createClient } from "@supabase/supabase-js";
-import { FALLBACK_ARTICLES, FALLBACK_VIDEOS } from "./_sitemapHelper.js";
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL || "https://bogjmdyolhazzvicjrjl.supabase.co";
 const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJvZ2ptZHlvbGhhenp2aWNqcmpsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg0NDcxNDAsImV4cCI6MjEwNDAyMzE0MH0.taOdcGmN6pQ3sfuIC2UIVkSV-8j0Y_wuXS-7Un4xo_0";
@@ -13,6 +12,13 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 
 const SITE_ORIGIN = "https://www.npnewsmetro.com";
 const DEFAULT_OG_IMAGE = "https://www.npnewsmetro.com/uploads/logo-circle.png";
+const ENTITY_NAME = "NP News Metro Media Network Pvt. Ltd.";
+const CANONICAL_EMAIL = "editorial@npnewsmetro.in";
+const GRIEVANCE_OFFICER = "Mr. Anuj Sharma";
+const POLICY_UPDATED_DATE = "December 2026";
+const OFFICE_ADDRESS = "Shiv Mandir Marg, Mandawali, Delhi - 110092";
+const ADSENSE_PUBLISHER_ID = "ca-pub-6758961188222479";
+
 const shareWarmCache = new Map();
 const SHARE_CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 
@@ -20,6 +26,27 @@ const SHARE_CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 let cachedRelatedPool = null;
 let cachedRelatedPoolTime = 0;
 const RELATED_POOL_TTL = 15 * 60 * 1000; // 15 minutes
+
+function normalizeCategorySlug(rawSlug) {
+  const clean = String(rawSlug || "india").toLowerCase().trim();
+  if (clean === "economy") return "business";
+  if (clean === "metromat" || clean === "metro-mat") return "opinion";
+  return clean || "india";
+}
+
+function isValidPublishedArticle(item) {
+  if (!item || !item.slug || !item.title) return false;
+  if (
+    item.slug === "auto-draft" ||
+    item.slug.startsWith("auto-draft") ||
+    item.slug === "draft" ||
+    item.slug.includes("unauthorized") ||
+    item.title === "Unauthorized Article Attempt"
+  ) {
+    return false;
+  }
+  return true;
+}
 
 async function getRelatedArticlesPool() {
   if (cachedRelatedPool && (Date.now() - cachedRelatedPoolTime < RELATED_POOL_TTL)) {
@@ -30,14 +57,16 @@ async function getRelatedArticlesPool() {
       .from("articles")
       .select("title, title_hi, slug, excerpt, dek_hi, categories(slug, name)")
       .eq("status", "published")
+      .not("published_at", "is", null)
       .order("published_at", { ascending: false })
       .limit(15);
     if (data && data.length > 0) {
-      cachedRelatedPool = data;
+      const cleaned = data.filter(isValidPublishedArticle);
+      cachedRelatedPool = cleaned;
       cachedRelatedPoolTime = Date.now();
-      return data;
+      return cleaned;
     }
-  } catch (e) {}
+  } catch {}
   return cachedRelatedPool || [];
 }
 
@@ -283,7 +312,7 @@ function getAbsoluteUrl(img, slug) {
         u.searchParams.set("q", "75");
         u.searchParams.set("auto", "format");
         return u.toString();
-      } catch (e) {
+      } catch {
         return trimmed;
       }
     }
@@ -307,16 +336,28 @@ function sendResponse(res, statusCode, contentType, body, isBypass = false) {
   res.statusCode = statusCode;
   if (typeof res.setHeader === "function") {
     res.setHeader("Content-Type", contentType);
-    const cacheControl = isBypass
-      ? "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
-      : "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800";
-    res.setHeader("Cache-Control", cacheControl);
+    if (statusCode >= 400) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      if (statusCode === 503) {
+        res.setHeader("Retry-After", "60");
+      }
+    } else {
+      const cacheControl = isBypass
+        ? "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+        : "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800";
+      res.setHeader("Cache-Control", cacheControl);
+    }
   }
   if (typeof res.status === "function" && typeof res.send === "function") {
     return res.status(statusCode).send(body);
   }
   return res.end(body);
 }
+
+const REAL_CATEGORY_SLUGS = new Set([
+  "india", "politics", "social", "opinion", "business", "lifestyle",
+  "crime", "astrology", "entertainment", "sports", "religion", "technology", "world"
+]);
 
 const CATEGORY_NAMES = {
   india: "India & National",
@@ -329,82 +370,117 @@ const CATEGORY_NAMES = {
   entertainment: "Entertainment",
   lifestyle: "Lifestyle & Health",
   opinion: "Opinion & Editorial",
-  metromat: "Opinion & Editorial",
-  "metro-mat": "Opinion & Editorial",
+  metromat: "Metromat — Editorial Voice, Opinions & Public Pulse",
+  "metro-mat": "Metromat — Editorial Voice, Opinions & Public Pulse",
   videos: "Videos & Broadcasts",
-  photos: "Photo Galleries",
-  gallery: "Photo Galleries",
+  photos: "Photo Galleries & Visual Journalism",
+  gallery: "Photo Galleries & Visual Journalism",
   social: "Social & Community",
   astrology: "Astrology & Horoscope",
   crime: "Crime & Legal",
-  state: "State News",
-  culture: "Culture & Heritage",
-  ncr: "Delhi-NCR",
   religion: "Spiritual & Religion",
   latest: "Latest News",
   trending: "Trending News"
 };
 
+function getOrganizationJsonLd() {
+  return {
+    "@type": "NewsMediaOrganization",
+    "@id": `${SITE_ORIGIN}/#organization`,
+    "name": "NP News Metro",
+    "legalName": ENTITY_NAME,
+    "email": CANONICAL_EMAIL,
+    "url": SITE_ORIGIN,
+    "logo": {
+      "@type": "ImageObject",
+      "url": `${SITE_ORIGIN}/logo.png`,
+      "width": 600,
+      "height": 120
+    },
+    "publishingPrinciples": `${SITE_ORIGIN}/ethics`,
+    "correctionsPolicy": `${SITE_ORIGIN}/corrections`,
+    "ethicsPolicy": `${SITE_ORIGIN}/ethics`,
+    "masthead": `${SITE_ORIGIN}/editorial-team`,
+    "diversityPolicy": `${SITE_ORIGIN}/about`,
+    "identifier": [
+      { "@type": "PropertyValue", "propertyID": "RNI", "name": "RNI Title Code", "value": "DEL HIN/2010/31544" },
+      { "@type": "PropertyValue", "propertyID": "UDYAM", "name": "MSME Udyam Registration", "value": "UDYAM-DL-02-0131551" }
+    ],
+    "address": {
+      "@type": "PostalAddress",
+      "streetAddress": "Shiv Mandir Marg, Mandawali",
+      "addressLocality": "Delhi",
+      "postalCode": "110092",
+      "addressRegion": "Delhi",
+      "addressCountry": "IN"
+    },
+    "sameAs": [
+      "https://twitter.com/NPNewsMetro",
+      "https://www.youtube.com/@NPNewsMetro"
+    ]
+  };
+}
+
 // ---------------------------------------------------------------------------
-// STATIC LEGAL & TRUST PAGES (Full E-E-A-T & Google AdSense Policy Compliance)
+// STATIC LEGAL & TRUST PAGES (Locked Contracts + Full E-E-A-T & AdSense Parity)
 // ---------------------------------------------------------------------------
 const STATIC_PAGES = {
   privacy: {
     slug: "privacy",
     title: "Privacy Policy | NP News Metro — Data Protection & AdSense Compliance",
-    description: "NP News Metro Privacy Policy detailing our data sovereignty standards, user confidentiality, cookies, Google AdSense disclosures, and adherence to the Digital Personal Data Protection Act, 2023.",
+    description: "NP News Metro Privacy Policy detailing data sovereignty, cookies, Google AdSense disclosures, and adherence to the Digital Personal Data Protection Act, 2023.",
     heading: "Privacy Policy (गोपनीयता नीति)",
-    subheading: "Last Updated: September 2026 • Compliant with DPDP Act 2023, IT Act 2000 & Google Publisher Policies",
+    subheading: `Last Updated: ${POLICY_UPDATED_DATE} • Publisher: ${ENTITY_NAME} • Compliant with DPDP Act 2023, IT Act 2000 & Google Publisher Policies`,
     sections: [
       {
         heading: "1. Overview & Commitment to Data Privacy",
         paragraphs: [
-          `NP News Metro ("we", "our", or "us", accessible via https://www.npnewsmetro.com) is deeply committed to protecting the privacy, confidentiality, and data sovereignty of our readers, subscribers, and partners. This Privacy Policy details how personal information is collected, processed, and safeguarded across our digital newspaper platform, mobile portals, RSS feeds, and newsletters.`,
-          `Our data handling policies strictly conform to the Digital Personal Data Protection Act, 2023 (DPDP Act 2023), the Information Technology Act, 2000, and standard global data protection frameworks.`
+          `${ENTITY_NAME} ("NP News Metro", "we", "our", or "us", accessible via https://www.npnewsmetro.com) is committed to protecting the privacy, confidentiality, and data sovereignty of our readers, subscribers, and partners. This Privacy Policy details how personal information is collected, processed, and safeguarded across our digital newspaper platform, mobile views, RSS feeds, and newsletters.`,
+          `Our data handling practices conform to the Digital Personal Data Protection Act, 2023 (DPDP Act 2023), the Information Technology Act, 2000, and applicable digital publishing standards.`
         ]
       },
       {
         heading: "2. Information We Collect",
         paragraphs: [
-          `A. Information Voluntarily Provided: When readers subscribe to our executive news briefings, comment on articles, submit investigative tips, or reach out via editorial contact forms, we may collect identifying details including full name, email address, phone number, and message contents.`,
-          `B. Automated Technical Metadata: For cybersecurity defense, spam elimination, and Core Web Vitals optimization, our edge delivery network automatically records anonymized IP addresses, browser types, device specifications, operating systems, referring URLs, and timestamps.`
+          `A. Information Voluntarily Provided: When readers subscribe to our news briefings, comment on articles, or reach out via our Contact Us form, we collect identifying details including name, email address, subject, and message contents.`,
+          `B. Automated Technical Metadata: For cybersecurity defense, spam prevention, and Core Web Vitals optimization, our edge network records anonymized IP addresses, browser types, device specifications, referring URLs, and timestamps.`
         ]
       },
       {
         heading: "3. Cookies, Web Beacons & Third-Party Advertising (Google AdSense Disclosure)",
         paragraphs: [
-          `NP News Metro uses HTTP cookies and browser local storage to preserve language selections (Hindi/English), secure user sessions, and deliver high-performance news feeds.`,
+          `NP News Metro uses HTTP cookies and browser local storage to remember language selections (Hindi/English), consent preferences, and display settings.`,
           `IMPORTANT THIRD-PARTY ADVERTISING DISCLOSURE:`,
-          `• Google, as a third-party vendor, uses cookies (including the DoubleClick DART cookie) to serve advertisements on npnewsmetro.com.`,
-          `• Google's use of advertising cookies enables it and its certified advertising partners to serve relevant advertisements to our readers based on their visits to our website and/or other destinations across the Internet.`,
+          `• Google, as a third-party vendor, uses cookies (including advertising cookies) to serve advertisements on npnewsmetro.com.`,
+          `• Google's use of advertising cookies enables it and its certified advertising partners to serve relevant advertisements to readers based on their visits to this website and other destinations across the Internet.`,
           `• Readers may opt out of personalized advertising by visiting Google Ads Settings at https://adssettings.google.com or through www.aboutads.info.`,
-          `• Readers retain full control to accept, block, or delete cookies at any time via their web browser preferences.`
+          `• Readers can also manage Essential, Analytics, and Advertising cookie preferences at any time via our Cookie Settings control or browser preferences.`
         ]
       },
       {
         heading: "4. Zero-Sale Guarantee & Reader Data Security",
         paragraphs: [
-          `We operate under an absolute Zero-Sale Guarantee: NP News Metro NEVER sells, rents, monetizes, or trades reader personal information with third-party data brokers, telemarketers, or marketing aggregators. Reader information is solely utilized for editorial delivery, reader communication, and platform security.`,
-          `All network transmissions are safeguarded via modern TLS 1.3 encryption protocols and multi-layer firewall infrastructure.`
+          `We operate under an absolute Zero-Sale Guarantee: ${ENTITY_NAME} NEVER sells, rents, monetizes, or trades reader personal information with third-party data brokers, telemarketers, or marketing aggregators.`,
+          `All network transmissions are safeguarded via TLS 1.3 encryption and access-controlled cloud infrastructure.`
         ]
       },
       {
         heading: "5. Legal Rights Under the DPDP Act 2023",
         paragraphs: [
-          `Under India's Digital Personal Data Protection Act, 2023, readers have the right to access their stored personal records, request corrections of inaccuracies, or demand complete erasure of their data from our systems. For data inquiries, please reach out to our Data Protection Desk at privacy@npnewsmetro.com.`
+          `Under India's Digital Personal Data Protection Act, 2023, readers have the right to access their stored personal records, request corrections of inaccuracies, or request erasure of their data from our systems. For data inquiries, please contact ${CANONICAL_EMAIL}.`
         ]
       },
       {
         heading: "6. Children's Privacy",
         paragraphs: [
-          `NP News Metro is an adult digital newspaper and current-affairs platform. We do not knowingly solicit, collect, or retain personal data from children under 13 years of age. If you believe a minor has submitted personal data, notify us immediately for prompt deletion.`
+          `NP News Metro is a general news and current-affairs publication. We do not knowingly solicit, collect, or retain personal data from children under 13 years of age. If you believe a minor has submitted personal data, notify us at ${CANONICAL_EMAIL} for prompt deletion.`
         ]
       },
       {
         heading: "7. Grievance Officer & Contact Information",
         paragraphs: [
-          `In accordance with the Information Technology (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021, any inquiries, grievances, or legal notices concerning data handling may be addressed to:`,
-          `Data Protection Officer & Grievance Desk: NP News Metro Editorial Bureau | Email: privacy@npnewsmetro.com | contact@npnewsmetro.com | Address: National Capital Region (NCR), New Delhi, India.`
+          `In accordance with the Information Technology (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021, inquiries, grievances, or legal notices may be addressed to:`,
+          `Publisher Entity: ${ENTITY_NAME} (RNI: DEL HIN/2010/31544 | MSME Udyam: UDYAM-DL-02-0131551) | Grievance Officer: ${GRIEVANCE_OFFICER} | Email: ${CANONICAL_EMAIL} | Address: ${OFFICE_ADDRESS}.`
         ]
       }
     ]
@@ -412,36 +488,37 @@ const STATIC_PAGES = {
   about: {
     slug: "about",
     title: "About Us | NP News Metro — Real News. Real Impact.",
-    description: "NP News Metro is an independent digital newspaper delivering investigative journalism, governance analysis, and public-interest reporting across India.",
+    description: "NP News Metro is an independent digital newspaper operated by NP News Metro Media Network Pvt. Ltd., delivering investigative journalism and public-interest reporting across India.",
     heading: "About NP News Metro (हमारे बारे में)",
-    subheading: "Real News. Real Impact. Independent, Credible Digital Journalism for Modern India.",
+    subheading: `Real News. Real Impact. Published by ${ENTITY_NAME} • RNI: DEL HIN/2010/31544 • MSME: UDYAM-DL-02-0131551`,
     sections: [
       {
         heading: "1. Mission & Editorial Philosophy",
         paragraphs: [
-          `NP News Metro was established with a singular, unwavering mission: to provide independent, fearless, and fact-verified journalism that empowers citizens and strengthens democratic governance. In an era of sensationalized headlines, we prioritize contextual depth, investigative rigor, and public accountability.`,
-          `Our newsroom covers national politics, state governance, economic policy, agriculture, technology, urban infrastructure, courts, sports, and cultural heritage, presenting stories with bilingual accessibility (English & Hindi).`
+          `NP News Metro, published by ${ENTITY_NAME}, was established with a singular mission: to deliver independent, fearless, and fact-verified journalism that empowers citizens and strengthens democratic accountability.`,
+          `Our newsroom covers national politics, state governance, business & economy, agriculture, technology, courts, sports, and cultural heritage, presenting stories in both Hindi and English.`
         ]
       },
       {
         heading: "2. Institutional Leadership & Governance",
         paragraphs: [
-          `NP News Metro maintains a strict institutional firewall between editorial journalism and commercial operations:`,
+          `NP News Metro maintains an editorial firewall between journalism and commercial operations:`,
           `• Founder & Chief Technology Officer (CTO): Umang Pandey, architecting digital news infrastructure, editorial integrity systems, and platform security.`,
-          `• Chief Mentor & Advisory Patron: Dr. Neelima Pandey, distinguished educator, literary scholar, and poet, guiding our ethical, educational, and cultural vision.`,
-          `• Advisory Board Members: Diwan Chand Arya (D. C. Arya) and Raj Kumar Agarwal, providing institutional governance, media ethics oversight, and public integrity counsel.`
+          `• Editors-in-Chief: Neeraj Kumar Pandey and Chetan Sharma, leading national reporting, newsroom policy, and investigative journalism.`,
+          `• Chief Mentor & Advisory Patron: Dr. Neelima Pandey, guiding our ethical, educational, and cultural vision.`,
+          `• Advisory Board Members: Diwan Chand Arya (D. C. Arya), Raj Kumar Agarwal, Pt. Krishna Nand Shastri (Advocate), and Bholeshwar Upmanyu.`
         ]
       },
       {
         heading: "3. Press Council Code & Fact Verification",
         paragraphs: [
-          `NP News Metro adheres strictly to the Journalistic Code of Ethics established by the Press Council of India. Every dispatch published across our desks undergoes multi-tier editorial cross-verification with official records, on-ground reporting, and independent corroboration before publication.`
+          `NP News Metro adheres strictly to the Journalistic Code of Ethics established by the Press Council of India. Published reports undergo editorial verification against primary records and on-ground reporting.`
         ]
       },
       {
-        heading: "4. Multi-Bureau Reporting Network",
+        heading: "4. Statutory Details & Headquarters",
         paragraphs: [
-          `Our reporting bureaus in New Delhi, Lucknow, Chandigarh, Dehradun, and Patna work around the clock to deliver first-hand ground reports, policy dispatches, and public interest investigations.`
+          `Publisher: ${ENTITY_NAME} | RNI Reg.: DEL HIN/2010/31544 (by Metromat Delhi) | MSME Udyam: UDYAM-DL-02-0131551 | Address: ${OFFICE_ADDRESS} | Editorial Contact: ${CANONICAL_EMAIL}.`
         ]
       }
     ]
@@ -449,73 +526,73 @@ const STATIC_PAGES = {
   contact: {
     slug: "contact",
     title: "Contact Us | NP News Metro Newsroom & Editorial Bureau",
-    description: "Contact NP News Metro editors, investigative desks, grievance officers, and bureau operations.",
+    description: "Contact NP News Metro editors, investigative desks, and our Grievance Officer.",
     heading: "Contact the Newsroom (संपर्क सूत्र)",
-    subheading: "Connect with our editorial leadership, correspondents, grievance desk, and commercial team.",
+    subheading: `Connect with ${ENTITY_NAME} editorial leadership, reporting desks, and statutory grievance redressal.`,
     sections: [
       {
-        heading: "1. Editorial Newsroom & News Tips",
+        heading: "1. Official Editorial, News Tips & General Inquiries",
         paragraphs: [
-          `For breaking news leads, confidential whistleblowing tips, and press releases:`,
-          `• Editorial Desk: editor@npnewsmetro.com`,
-          `• General Inquiries: contact@npnewsmetro.com`,
-          `• Bureau Operations: bureau@npnewsmetro.com`
+          `For breaking news leads, story submissions, corrections, commercial inquiries, or general correspondence:`,
+          `• Official Email: ${CANONICAL_EMAIL}`,
+          `• Phone Helplines: 9716125425 / 9968219486`,
+          `• Official Address: ${OFFICE_ADDRESS}`
         ]
       },
       {
-        heading: "2. Grievance Officer & Statutory Desk",
+        heading: "2. Grievance Officer & Statutory Desk (IT Rules 2021)",
         paragraphs: [
           `In compliance with the Information Technology (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021:`,
-          `• Grievance Officer: Editorial Redressal Desk, NP News Metro`,
-          `• Email: grievance@npnewsmetro.com / privacy@npnewsmetro.com`,
-          `• Headquarters: National Capital Region (NCR), New Delhi, India.`
+          `• Publisher Entity: ${ENTITY_NAME} (RNI: DEL HIN/2010/31544 | MSME Udyam: UDYAM-DL-02-0131551)`,
+          `• Grievance Officer: ${GRIEVANCE_OFFICER}`,
+          `• Email: ${CANONICAL_EMAIL}`,
+          `• Address: ${OFFICE_ADDRESS}`,
+          `• Response Timeline: Acknowledgment within 24 hours; resolution within 15 days as mandated by law.`
         ]
       },
       {
-        heading: "3. Platform & Technology Support",
+        heading: "3. Online Contact Form",
         paragraphs: [
-          `For website technical feedback, security vulnerability reports, or syndication API queries:`,
-          `• Technology Lead: tech@npnewsmetro.com / umang.pandey@npnewsmetro.com`
-        ]
-      },
-      {
-        heading: "4. Commercial & Advertising Desk",
-        paragraphs: [
-          `For brand partnerships, display campaigns, and executive event sponsorships:`,
-          `• Commercial Partnerships: advertise@npnewsmetro.com`
+          `Readers may also submit structured messages, news tips, or correction requests directly using the interactive Contact Form on https://www.npnewsmetro.com/contact.`
         ]
       }
     ]
   },
   terms: {
     slug: "terms",
-    title: "Terms of Service | NP News Metro",
-    description: "Terms and conditions governing reader access, intellectual property, and community guidelines for NP News Metro.",
-    heading: "Terms of Service (नियम एवं शर्तें)",
-    subheading: "User Agreement, Intellectual Property Rights, and Platform Guidelines.",
+    title: "Terms & Conditions | NP News Metro",
+    description: "Terms and conditions governing reader access, intellectual property, and statutory grievance redressal for NP News Metro.",
+    heading: "Terms & Conditions of Service (नियम एवं शर्तें)",
+    subheading: `Last Updated: ${POLICY_UPDATED_DATE} • Publisher: ${ENTITY_NAME} • Legally binding terms governing npnewsmetro.com`,
     sections: [
       {
         heading: "1. Acceptance of Terms",
         paragraphs: [
-          `By accessing, browsing, or subscribing to NP News Metro (npnewsmetro.com), you acknowledge and agree to be legally bound by these Terms of Service, our Privacy Policy, and all applicable laws of the Republic of India.`
+          `By accessing, browsing, or subscribing to NP News Metro (https://www.npnewsmetro.com), operated by ${ENTITY_NAME}, you agree to be bound by these Terms & Conditions, our Privacy Policy, and applicable laws of the Republic of India.`
         ]
       },
       {
         heading: "2. Intellectual Property & Copyright",
         paragraphs: [
-          `All editorial content, original investigative reports, photographs, videos, audio dispatches, and graphics published on NP News Metro are the intellectual property of NP News Metro and protected under the Indian Copyright Act, 1957. Unauthorized commercial reproduction, bulk automated scraping, or unauthorized syndication is strictly prohibited.`
+          `All articles, investigative reports, photographs, graphics, videos, and trademarks published on NP News Metro are the intellectual property of ${ENTITY_NAME} (MSME Udyam: UDYAM-DL-02-0131551 | RNI: DEL HIN/2010/31544) and protected under the Indian Copyright Act, 1957. Unauthorized reproduction, bulk automated scraping, or commercial syndication without written permission is prohibited.`
         ]
       },
       {
         heading: "3. Community Standards & User Conduct",
         paragraphs: [
-          `Readers engaging with interactive comments or newsroom discussions must maintain civil conduct. Hate speech, defamation, harassment, commercial spam, and illegal content are strictly banned and will result in immediate termination of account privileges.`
+          `Readers engaging with interactive comments or newsroom submissions must maintain civil conduct. Defamation, hate speech, harassment, commercial spam, and unlawful content are strictly prohibited.`
         ]
       },
       {
-        heading: "4. Jurisdiction & Governing Law",
+        heading: "4. Statutory Grievance Redressal (IT Rules 2021)",
         paragraphs: [
-          `These terms shall be governed by and construed in accordance with the laws of India. Any legal dispute or proceeding arising from this agreement shall be subject to the exclusive jurisdiction of the competent courts in Delhi/NCR, India.`
+          `Grievance Officer: ${GRIEVANCE_OFFICER} | Email: ${CANONICAL_EMAIL} | Publisher: ${ENTITY_NAME} | Address: ${OFFICE_ADDRESS}.`
+        ]
+      },
+      {
+        heading: "5. Governing Law & Jurisdiction",
+        paragraphs: [
+          `These terms are governed by the laws of the Republic of India. Any dispute arising from these terms shall be subject to the exclusive jurisdiction of competent courts in New Delhi, India.`
         ]
       }
     ]
@@ -525,30 +602,30 @@ const STATIC_PAGES = {
     title: "Code of Journalistic Ethics | NP News Metro",
     description: "Our standards on accuracy, editorial independence, conflict of interest, and investigative integrity.",
     heading: "Code of Journalistic Ethics (पत्रकारिता आचार संहिता)",
-    subheading: "Principles of Truth, Independence, Impartiality, and Public Accountability.",
+    subheading: `Published by ${ENTITY_NAME} • Standards of Truth, Independence, Impartiality & Public Accountability`,
     sections: [
       {
-        heading: "1. Relentless Commitment to Truth & Verification",
+        heading: "1. Commitment to Truth & Verification",
         paragraphs: [
-          `Factual truth is our paramount duty. Our reporters are required to independently corroborate all claims with primary documents, official records, or verified eyewitness testimony before publishing.`
+          `Factual accuracy is our primary duty. Our reporters corroborate claims with primary documents, official records, or on-the-record sources before publication.`
         ]
       },
       {
         heading: "2. Commercial Independence & Non-Partisanship",
         paragraphs: [
-          `We enforce strict separation between our newsroom and commercial advertisers. Commercial sponsors have zero input or veto power over our investigative reporting, commentary, or news selection.`
+          `We enforce strict separation between our newsroom and commercial advertisers. Advertisers and sponsors have zero influence over editorial selection, reporting, or commentary.`
         ]
       },
       {
         heading: "3. Fairness & The Right to Reply",
         paragraphs: [
-          `Whenever an entity or individual is subject to critical reporting or investigation, our reporters must provide reasonable opportunity for that party to respond, incorporating their response into the published story.`
+          `When an entity or individual is subject to critical reporting, our reporters provide reasonable opportunity to respond and incorporate relevant context.`
         ]
       },
       {
-        heading: "4. Protection of Vulnerable Individuals",
+        heading: "4. Institutional Ownership & Regulatory Disclosures",
         paragraphs: [
-          `We adhere strictly to statutory provisions protecting the identities of sexual assault victims, minors in conflict with the law, and vulnerable witnesses, never compromising individual dignity for sensationalism.`
+          `Published by ${ENTITY_NAME} under Government of India registrations: RNI DEL HIN/2010/31544 (by Metromat Delhi) and MSME Udyam UDYAM-DL-02-0131551.`
         ]
       }
     ]
@@ -558,56 +635,66 @@ const STATIC_PAGES = {
     title: "Editorial Team & Masthead | NP News Metro",
     description: "Meet the editors, correspondents, and institutional leadership guiding NP News Metro.",
     heading: "Editorial Team & Masthead (संपादकीय मंडल)",
-    subheading: "Dedicated journalists, policy analysts, and institutional advisors.",
+    subheading: `Masthead of ${ENTITY_NAME} • RNI: DEL HIN/2010/31544 • MSME: UDYAM-DL-02-0131551`,
     sections: [
       {
-        heading: "1. Executive & Technology Leadership",
+        heading: "1. Founder & Executive Leadership",
         paragraphs: [
-          `• Umang Pandey — Founder & Chief Technology Officer (CTO): Leading platform engineering, newsroom architecture, editorial security, and data sovereignty infrastructure.`
+          `• Umang Pandey — Founder & Chief Technology Officer (CTO): Architecting digital publishing infrastructure, platform security, and editorial technology systems.`
         ]
       },
       {
-        heading: "2. Advisory Mentors & Strategic Council",
+        heading: "2. Editors-in-Chief",
         paragraphs: [
-          `• Dr. Neelima Pandey — Chief Mentor & Advisor: Distinguished educator, literary scholar, and poet, guiding cultural discourse, ethical integrity, and educational coverage.`,
-          `• Diwan Chand Arya (D. C. Arya) — Advisory Board Member: Providing strategic counsel on institutional governance, public integrity, and community affairs.`,
-          `• Raj Kumar Agarwal — Advisory Board Member: Guiding economic policy analysis, enterprise sustainability, and media governance.`
+          `• Neeraj Kumar Pandey — Editor-in-Chief: Leading national reporting, field investigations, parliamentary coverage, and newsroom editorial standards.`,
+          `• Chetan Sharma — Editor-in-Chief: Directing newsroom policy, strategic investigations, breaking coverage, and editorial integrity.`
         ]
       },
       {
-        heading: "3. Reporting Desks & Bureau Chiefs",
+        heading: "3. Mentorship & Advisory Board",
         paragraphs: [
-          `• Senior National Affairs Editors: Directing political reporting, parliamentary proceedings, and constitutional affairs.`,
-          `• Economics & Markets Correspondents: Covering the Reserve Bank of India, macroeconomic policy, capital markets, and corporate governance.`,
-          `• Technology & Geopolitics Leads: Covering AI governance, semiconductor corridors, national security, and space exploration.`,
-          `• Regional Bureau Network: On-ground correspondents stationed across Delhi-NCR, Uttar Pradesh, Punjab, Haryana, Uttarakhand, and Bihar.`
+          `• Dr. Neelima Pandey — Chief Mentor & Advisor: Educator, literary scholar, and poet guiding cultural discourse and ethical standards.`,
+          `• Diwan Chand Arya (D. C. Arya) — Advisory Board Member: Institutional governance and public affairs counsel.`,
+          `• Raj Kumar Agarwal — Advisory Board Member: Economic policy, enterprise sustainability, and media ethics.`,
+          `• Pt. Krishna Nand Shastri (Advocate) — Financial & Law Advisory Board Member: Legal compliance and statutory oversight.`,
+          `• Bholeshwar Upmanyu — Advisory Board Member: Veteran journalist guiding regional ground reporting across Braj & NCR.`
+        ]
+      },
+      {
+        heading: "4. Digital Media & Field Reporting Bureau",
+        paragraphs: [
+          `• Bhawana Pandey — Social Media Manager`,
+          `• Purnima Mishra — Senior Reporter (Public Policy & Civic Issues)`,
+          `• CL Tripathi — Senior Reporter (Politics & Grassroots Reporting)`,
+          `• Laxmi Kant Mishra — Reporter (Regional Politics, Civic & Legal Affairs)`,
+          `• Editorial Contact: ${CANONICAL_EMAIL}`
         ]
       }
     ]
   },
   corrections: {
     slug: "corrections",
-    title: "Corrections & Clarifications Policy | NP News Metro",
-    description: "Our transparent protocols for verifying reader feedback, addressing errors, and publishing corrections.",
-    heading: "Corrections Policy (संशोधन नीति)",
-    subheading: "Accountability, Transparency, and Commitment to Factual Truth.",
+    title: "Corrections & Grievance Redressal Policy | NP News Metro",
+    description: "Our transparent protocols for verifying reader feedback, addressing errors, and statutory grievance redressal.",
+    heading: "Corrections Policy & Grievance Redressal (संशोधन एवं निवारण नीति)",
+    subheading: `Accountability, Transparency, and Statutory Redressal under IT Rules 2021 • ${ENTITY_NAME}`,
     sections: [
       {
         heading: "1. Commitment to Prompt Rectification",
         paragraphs: [
-          `We take factual precision seriously. When an error of fact, name, date, or data occurs, we correct it promptly and transparently, rather than quietly overwriting history.`
+          `When an error of fact, name, date, or data occurs in any published dispatch, NP News Metro rectifies the public record promptly and transparently with a visible correction notice.`
         ]
       },
       {
-        heading: "2. How Readers Can Flag Corrections",
+        heading: "2. How Readers Can Flag Corrections or Grievances",
         paragraphs: [
-          `Readers who notice an inaccuracy in any NP News Metro dispatch are encouraged to email corrections@npnewsmetro.com with the article link, the disputed statement, and supporting source documentation.`
+          `Readers who notice a factual inaccuracy or wish to file a content grievance can write directly to ${CANONICAL_EMAIL} with the article URL, the disputed statement, and supporting documentation.`
         ]
       },
       {
-        heading: "3. Handling of Corrections",
+        heading: "3. Grievance Officer Details",
         paragraphs: [
-          `Substantive factual corrections are marked with a clear editorial note at the bottom of the article detailing what was corrected, why, and the timestamp of the update.`
+          `Grievance Officer: ${GRIEVANCE_OFFICER} | Entity: ${ENTITY_NAME} | Email: ${CANONICAL_EMAIL} | Address: ${OFFICE_ADDRESS} | Acknowledgment within 24 hours; resolution within 15 days.`
         ]
       }
     ]
@@ -615,32 +702,32 @@ const STATIC_PAGES = {
   disclaimer: {
     slug: "disclaimer",
     title: "Editorial & Content Disclaimer | NP News Metro",
-    description: "Official disclaimers regarding journalistic reporting, market analysis, and third-party advertising on NP News Metro.",
+    description: "Official disclaimers regarding journalistic reporting, market coverage, health articles, and third-party advertising on NP News Metro.",
     heading: "Editorial Disclaimer (अस्वीकरण)",
-    subheading: "Legal Disclosures, Financial Disclaimers, and Third-Party Advertising Notices.",
+    subheading: `Last Updated: ${POLICY_UPDATED_DATE} • Legal Disclosures, Financial Disclaimers & Third-Party Advertising Notices`,
     sections: [
       {
         heading: "1. General Information Purpose",
         paragraphs: [
-          `The reports, opinions, articles, and media published on NP News Metro (npnewsmetro.com) are intended solely for general news, public policy discussion, and educational information.`
+          `The reports, analyses, articles, and multimedia published on NP News Metro (https://www.npnewsmetro.com) by ${ENTITY_NAME} are intended solely for general news, public-policy awareness, and educational purposes.`
         ]
       },
       {
         heading: "2. Financial & Investment Disclaimer",
         paragraphs: [
-          `Market analyses, stock reports, economic forecasts, and corporate disclosures published on our platform are purely journalistic dispatches. They DO NOT constitute financial advisory, investment recommendations, or SEBI-registered portfolio advice. Readers must consult qualified financial advisors before executing capital market trades.`
+          `Market coverage, stock reports, and economic analyses published on our platform are journalistic dispatches. They DO NOT constitute financial advisory, investment recommendations, or SEBI-registered portfolio advice. Consult qualified financial advisors before making investment decisions.`
         ]
       },
       {
         heading: "3. Health & Medical Information",
         paragraphs: [
-          `Health and wellness articles are compiled from scientific publications and official health guidelines for public awareness. They do not constitute professional medical diagnosis or clinical treatment.`
+          `Health and wellness articles are compiled for public awareness and do not constitute professional medical diagnosis or clinical treatment.`
         ]
       },
       {
         heading: "4. Third-Party Advertisements & Sponsored Content",
         paragraphs: [
-          `NP News Metro hosts automated advertisements served by Google AdSense and authorized direct partners. We do not endorse or guarantee the claims, safety, or quality of products or services offered by third-party advertisers.`
+          `NP News Metro may display advertisements served via Google AdSense and direct brand campaigns. Commercial claims within third-party advertisements are the responsibility of the respective advertiser. For inquiries, contact ${CANONICAL_EMAIL}.`
         ]
       }
     ]
@@ -648,58 +735,91 @@ const STATIC_PAGES = {
   "cookie-policy": {
     slug: "cookie-policy",
     title: "Cookie Policy | NP News Metro",
-    description: "Information regarding cookie utilization, advertising identifiers, and browser control preferences.",
+    description: "Information regarding cookie utilization, consent preferences, advertising identifiers, and browser controls on NP News Metro.",
     heading: "Cookie Policy (कुकी नीति)",
-    subheading: "How NP News Metro uses cookies, analytics tokens, and advertising identifiers.",
+    subheading: `Last Updated: ${POLICY_UPDATED_DATE} • How ${ENTITY_NAME} uses cookies and preference controls`,
     sections: [
       {
         heading: "1. What Are Cookies?",
         paragraphs: [
-          `Cookies are small text files placed on your device by websites you visit. They help websites remember preferences, authenticate sessions, and deliver optimized content.`
+          `Cookies and local storage keys are small text tokens stored in your browser to preserve preferences, remember consent choices, and support reliable website functionality.`
         ]
       },
       {
-        heading: "2. Cookie Categories We Deploy",
+        heading: "2. Cookie Categories We Use",
         paragraphs: [
-          `• Essential Operational Cookies: Required for core site performance, page routing, and cybersecurity.`,
-          `• Preference Cookies: Save your language preference (Hindi/English) and display theme.`,
-          `• Performance & Telemetry: Anonymously measure loading speed and Core Web Vitals.`,
-          `• Google AdSense Advertising Cookies: Used by Google and certified partners to serve ads relevant to user browsing behavior across the web.`
+          `• Essential Operational Cookies: Required for core site navigation, language preference (Hindi/English), theme state, and security.`,
+          `• Analytics Cookies: Used to measure aggregate traffic patterns, loading performance, and Core Web Vitals.`,
+          `• Advertising Cookies (Google AdSense): Used by Google and certified partners to deliver and measure advertisements when advertising consent is enabled.`
         ]
       },
       {
         heading: "3. Managing Your Cookie Preferences",
         paragraphs: [
-          `You can choose to disable or selectively turn off cookies through your browser settings. To manage Google's advertising cookies specifically, visit https://adssettings.google.com.`
+          `You can accept, reject non-essential cookies, or customize Essential, Analytics, and Advertising preferences at any time via the Cookie Settings banner/modal on npnewsmetro.com, or manage cookies in your browser settings. To opt out of personalized Google ads, visit https://adssettings.google.com. Questions: ${CANONICAL_EMAIL}.`
         ]
       }
     ]
   },
   advertise: {
     slug: "advertise",
-    title: "Advertise With Us | NP News Metro Media Kit",
-    description: "High-impact advertising, brand integrations, and digital media solutions on NP News Metro.",
+    title: "Advertise With Us | NP News Metro Media Partnerships",
+    description: "Display advertising, editorial-safe sponsorships, and brand partnerships with NP News Metro Media Network Pvt. Ltd.",
     heading: "Advertise With NP News Metro (विज्ञापन समाधान)",
-    subheading: "Reach modern India's decision-makers, professionals, and engaged citizens.",
+    subheading: `Partner with ${ENTITY_NAME} • Ethical, Brand-Safe Digital Journalism Partnerships`,
     sections: [
       {
-        heading: "1. Audience & Demographics",
+        heading: "1. Brand-Safe Editorial Environment",
         paragraphs: [
-          `NP News Metro connects brands with an influential, educated readership of corporate leaders, civil servants, entrepreneurs, researchers, policy makers, and discerning citizens across India.`
+          `NP News Metro connects brands and institutions with bilingual Hindi and English readers interested in national governance, public policy, business, technology, and regional civic affairs.`
         ]
       },
       {
-        heading: "2. Premium Commercial Inventory Zones (A1 - A7)",
+        heading: "2. Available Sponsorship & Display Formats",
         paragraphs: [
-          `Our high-viewability display ad zones are engineered with zero Cumulative Layout Shift (CLS) for optimal reader experience:`,
-          `• Zone A1: Masthead Billboard | Zone A2: Breaking News Leaderboard | Zone A3: Vertical Sidebar Unit`,
-          `• Zone A4: In-Article Focus Unit | Zone A5: Engagement End-of-Story Unit | Zone A6: Category Desk Sponsorship | Zone A7: Daily Executive Briefing Sponsorship.`
+          `• Responsive Display Placements: Header, sidebar, and in-content responsive slots engineered for low Cumulative Layout Shift (CLS).`,
+          `• Newsletter & Digital Edition Sponsorships: Clearly labeled sponsor placements inside our reader briefings and Daily Digital Edition.`,
+          `• Branded Features & Video Integrations: Transparently disclosed sponsored initiatives distinct from newsroom reporting.`
         ]
       },
       {
-        heading: "3. Contact Commercial Operations",
+        heading: "3. Commercial & Media Kit Inquiries",
         paragraphs: [
-          `To request our official Media Kit and Rate Card, contact: advertise@npnewsmetro.com.`
+          `Publisher: ${ENTITY_NAME} | RNI: DEL HIN/2010/31544 | MSME Udyam: UDYAM-DL-02-0131551 | Address: ${OFFICE_ADDRESS}.`,
+          `For direct partnerships, rate cards, and public-sector notices, contact: ${CANONICAL_EMAIL}.`
+        ]
+      }
+    ]
+  },
+  sitemap: {
+    slug: "sitemap",
+    title: "Sitemap & Editorial Directory | NP News Metro",
+    description: "Complete directory of NP News Metro news desks, institutional pages, and XML feeds.",
+    heading: "Sitemap & Editorial Directory (साइट डायरेक्टरी)",
+    subheading: `Complete index of ${ENTITY_NAME} editorial desks, policy pages, and XML feeds`,
+    sections: [
+      {
+        heading: "1. Editorial News Desks",
+        paragraphs: [
+          `India (/category/india), Politics (/category/politics), Business & Economy (/category/business), Technology & AI (/category/technology), World (/category/world), Sports (/category/sports), Entertainment (/category/entertainment), Lifestyle (/category/lifestyle), Opinion (/category/opinion), Metromat (/metromat), Social (/category/social), Crime (/category/crime), Religion (/category/religion), Astrology (/category/astrology).`
+        ]
+      },
+      {
+        heading: "2. Reader Editions & Multimedia Hubs",
+        paragraphs: [
+          `Latest News (/latest), Trending (/trending), Daily Digital Edition / e-Paper (/epaper), Video Hub (/videos), Photo Journalism (/photos).`
+        ]
+      },
+      {
+        heading: "3. Institutional & Trust Pages",
+        paragraphs: [
+          `About Us (/about), Editorial Team (/editorial-team), Code of Ethics (/ethics), Corrections Policy (/corrections), Contact Us (/contact), Advertise With Us (/advertise), Privacy Policy (/privacy), Disclaimer (/disclaimer), Terms & Conditions (/terms), Cookie Policy (/cookie-policy). Contact: ${CANONICAL_EMAIL}.`
+        ]
+      },
+      {
+        heading: "4. Search Engine XML Feeds",
+        paragraphs: [
+          `Sitemap Index (/sitemap_index.xml), Main Sitemap (/sitemap.xml), Google News Sitemap (/news-sitemap.xml), Image Sitemap (/image-sitemap.xml), Video Sitemap (/video-sitemap.xml), RSS 2.0 Feed (/rss.xml).`
         ]
       }
     ]
@@ -714,78 +834,34 @@ const STATIC_ALIASES = {
   "contact-us": "contact",
   "contact_us": "contact",
   "terms-and-conditions": "terms",
+  "terms-conditions": "terms",
   "terms_and_conditions": "terms",
-  "terms-of-service": "terms"
+  "terms-of-service": "terms",
+  "cookies": "cookie-policy",
+  "editorial-disclaimer": "disclaimer",
+  "editorial-policy": "ethics",
+  "code-of-ethics": "ethics",
+  "team": "editorial-team",
+  "masthead": "editorial-team",
+  "grievance": "corrections",
+  "advertise-with-us": "advertise",
+  "advertising": "advertise",
+  "e-paper": "epaper",
+  "directory": "sitemap"
 };
 
-const FALLBACK_SLUGS = {
-  "nayab-saini-patiala-teej": {
-    title: 'Haryana CM Nayab Saini Celebrates Teej in Patiala: "Punjab & Haryana Share Timeless Ties of Love and Brotherhood"',
-    dek: "Chief Minister Nayab Saini highlights enduring cultural brotherhood between Punjab and Haryana at Teej celebration in Patiala.",
-    category: "politics",
-    image: "/uploads/nayab-saini-patiala-teej.jpg",
-    author: "NP Newsroom Political Bureau",
-    publishedAt: "2026-08-22T16:00:00.000Z",
-    paragraphs: [
-      "Patiala: Haryana Chief Minister Nayab Singh Saini on Saturday addressed a vibrant gathering at the traditional Teej festival celebrations in Patiala, emphasizing the deep historical, cultural, and emotional bonds shared between Punjab and Haryana.",
-      "Addressing the gathering, the Chief Minister remarked that political boundaries cannot diminish the shared civilizational heritage, agricultural traditions, and fraternal affection uniting the people of both states.",
-      "Prominent community leaders, social representatives, and cultural troupes attended the event, which featured folk music, traditional swings, and community feasts."
-    ]
-  },
-  "iskcon-noida-janmashtami-2026": {
-    title: "ISKCON Noida Unveils Grand Janmashtami 2026 Celebrations: 108 Sacred Kalash Maha Abhishek and 5 Lakh Devotees Expected",
-    dek: "ISKCON Sector 33 Noida gears up for historic Janmashtami festival with 1008 Bhog offerings, immersive cultural pavilions, and round-the-clock spiritual festivities.",
-    category: "india",
-    image: "/uploads/iskcon-noida-janmashtami-2026.jpg",
-    author: "NP News Metro Cultural Desk",
-    publishedAt: "2026-08-22T15:30:00.000Z",
-    paragraphs: [
-      "Noida: The International Society for Krishna Consciousness (ISKCON) temple at Sector 33, Noida, has announced comprehensive arrangements for the forthcoming Sri Krishna Janmashtami celebrations.",
-      "Temple administrators confirmed that over five lakh devotees from across the National Capital Region (NCR) are expected to visit the shrine over the three-day festivities.",
-      "Key highlights include the 108 Sacred Kalash Maha Abhishek, 1008 Chhappan Bhog offerings prepared by international chefs, and immersive digital walkthroughs detailing the pastimes of Lord Krishna."
-    ]
-  },
-  "dr-deepak-goswami": {
-    title: "Dr. Deepak Goswami: Visionary Leader & Editorial Vanguard at NP News Metro",
-    dek: "Leading investigative journalism and ground reporting across the nation.",
-    category: "india",
-    image: "/uploads/dr-deepak-goswami.jpg",
-    author: "NP News Metro Editorial Board",
-    publishedAt: "2026-08-20T10:00:00.000Z",
-    paragraphs: [
-      "Dr. Deepak Goswami has been at the forefront of digital news modernization in India, advocating for ethical journalism, investigative depth, and public accountability.",
-      "Under his editorial stewardship, NP News Metro has expanded its reporting network to provide rigorous coverage of public policy, rural development, technology, and economic transformation."
-    ]
-  },
-  "sugarcane-ethanol-future-featured": {
-    title: "Sugarcane to Ethanol: The Fuel Revolution Transforming Rural India",
-    dek: "How India's bio-energy roadmap is reviving farmer economics and cutting crude imports.",
-    category: "business",
-    image: "/uploads/sugarcane-ethanol-future-featured.jpg",
-    author: "Agri-Business & Energy Bureau",
-    publishedAt: "2026-08-22T02:30:00.000Z",
-    paragraphs: [
-      "New Delhi: India's accelerated ethanol blending programme is transforming the sugarcane agrarian belt into a renewable energy hub, providing timely liquidity to millions of cane growers while significantly lowering petroleum import bills.",
-      "Distillery capacities across Uttar Pradesh, Maharashtra, and Karnataka have undergone massive technological modernization to support dual-feed ethanol manufacturing.",
-      "Government policy incentives and guaranteed off-take pricing by Oil Marketing Companies (OMCs) have created a resilient economic ecosystem connecting farmers directly to national energy security."
-    ]
-  },
-  "cabinet-approves-infrastructure-corridor-western-ports": {
-    title: "Union Cabinet Approves ₹1.2 Lakh Crore Infrastructure Corridor Linking Major Western Ports to Industrial Nodes",
-    dek: "The mega multi-modal logistics grid will slash transit times by 40% and connect key manufacturing hubs to JNPT and Mundra ports.",
-    category: "india",
-    image: "https://images.unsplash.com/photo-1578575437130-527eed3abbec?auto=format&fit=crop&q=80&w=1200",
-    author: "NP Newsroom Infrastructure Bureau",
-    publishedAt: "2026-08-19T02:00:00.000Z",
-    paragraphs: [
-      "New Delhi: The Union Cabinet on Wednesday gave its approval for a transformative ₹1.2 lakh crore multi-modal freight and industrial corridor connecting vital western maritime gateways directly with Northern and Central industrial clusters.",
-      "The corridor integrates dedicated rail freight spines, access-controlled high-speed expressways, and automated multi-modal logistics parks equipped with inland container depots (ICDs).",
-      "The project is expected to generate hundreds of thousands of formal employment opportunities and elevate India's ranking on the global Logistics Performance Index (LPI)."
-    ]
-  }
-};
-
-function buildCrawlerHtml({ title, description, canonicalUrl, shareUrl, ogType = "article", ogImage = DEFAULT_OG_IMAGE, jsonLd, bodyHtml }) {
+function buildCrawlerHtml({
+  title,
+  description,
+  canonicalUrl,
+  shareUrl,
+  ogType = "article",
+  ogImage = DEFAULT_OG_IMAGE,
+  robotsMeta = "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1",
+  googleNewsMeta = "index, follow",
+  jsonLd,
+  bodyHtml
+}) {
   const imageExt = ogImage.split("?")[0].split(".").pop()?.toLowerCase();
   const imageMimeType = imageExt === "png" ? "image/png" : imageExt === "webp" ? "image/webp" : "image/jpeg";
   const isSquareImage = ogImage.includes("logo-circle");
@@ -799,34 +875,36 @@ function buildCrawlerHtml({ title, description, canonicalUrl, shareUrl, ogType =
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="google-adsense-account" content="${ADSENSE_PUBLISHER_ID}" />
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_PUBLISHER_ID}" crossorigin="anonymous"></script>
   <title>${escapeHtml(formattedTitle)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
-  <link rel="canonical" href="${canonicalUrl}" />
-  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
-  <meta name="googlebot" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
-  <meta name="googlebot-news" content="index, follow" />
+  <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
+  <meta name="robots" content="${escapeHtml(robotsMeta)}" />
+  <meta name="googlebot" content="${escapeHtml(robotsMeta)}" />
+  <meta name="googlebot-news" content="${escapeHtml(googleNewsMeta)}" />
   <meta http-equiv="content-language" content="hi, en" />
 
   <!-- Multilingual & Alternate Feeds -->
-  <link rel="alternate" hreflang="hi" href="${canonicalUrl}" />
-  <link rel="alternate" hreflang="en" href="${canonicalUrl}" />
-  <link rel="alternate" hreflang="hi-IN" href="${canonicalUrl}" />
-  <link rel="alternate" hreflang="en-IN" href="${canonicalUrl}" />
-  <link rel="alternate" hreflang="x-default" href="${canonicalUrl}" />
+  <link rel="alternate" hreflang="hi" href="${escapeHtml(canonicalUrl)}" />
+  <link rel="alternate" hreflang="en" href="${escapeHtml(canonicalUrl)}" />
+  <link rel="alternate" hreflang="hi-IN" href="${escapeHtml(canonicalUrl)}" />
+  <link rel="alternate" hreflang="en-IN" href="${escapeHtml(canonicalUrl)}" />
+  <link rel="alternate" hreflang="x-default" href="${escapeHtml(canonicalUrl)}" />
   <link rel="alternate" type="application/rss+xml" title="NP News Metro RSS Wire" href="${SITE_ORIGIN}/rss.xml" />
 
   <meta property="og:site_name" content="NP News Metro" />
-  <meta property="og:type" content="${ogType}" />
+  <meta property="og:type" content="${escapeHtml(ogType)}" />
   <meta property="og:title" content="${escapeHtml(title)}" />
   <meta property="og:description" content="${escapeHtml(description)}" />
-  <meta property="og:url" content="${finalShareUrl}" />
-  <meta property="og:image" content="${ogImage}" />
-  <meta property="og:image:url" content="${ogImage}" />
-  <meta property="og:image:secure_url" content="${ogImage}" />
+  <meta property="og:url" content="${escapeHtml(finalShareUrl)}" />
+  <meta property="og:image" content="${escapeHtml(ogImage)}" />
+  <meta property="og:image:url" content="${escapeHtml(ogImage)}" />
+  <meta property="og:image:secure_url" content="${escapeHtml(ogImage)}" />
   <meta property="og:image:type" content="${imageMimeType}" />
   <meta property="og:image:width" content="${imageWidth}" />
   <meta property="og:image:height" content="${imageHeight}" />
-  <link rel="image_src" href="${ogImage}" />
+  <link rel="image_src" href="${escapeHtml(ogImage)}" />
   <meta property="og:image:alt" content="${escapeHtml(title)}" />
   <meta property="og:locale" content="hi_IN" />
 
@@ -835,8 +913,8 @@ function buildCrawlerHtml({ title, description, canonicalUrl, shareUrl, ogType =
   <meta name="twitter:site" content="@NPNewsMetro" />
   <meta name="twitter:title" content="${escapeHtml(title)}" />
   <meta name="twitter:description" content="${escapeHtml(description)}" />
-  <meta name="twitter:url" content="${finalShareUrl}" />
-  <meta name="twitter:image" content="${ogImage}" />
+  <meta name="twitter:url" content="${escapeHtml(finalShareUrl)}" />
+  <meta name="twitter:image" content="${escapeHtml(ogImage)}" />
 
   ${jsonLd ? `<script type="application/ld+json">\n${JSON.stringify(jsonLd, null, 2)}\n</script>` : ""}
 
@@ -873,7 +951,7 @@ function buildCrawlerHtml({ title, description, canonicalUrl, shareUrl, ogType =
     footer { margin-top: 50px; padding-top: 24px; border-top: 2px solid var(--border); font-size: 13px; color: var(--ink-muted); text-align: center; }
     footer a { color: #334155; text-decoration: none; margin: 0 8px; font-weight: 600; }
     footer a:hover { color: var(--primary); }
-    footer .legal-links { margin-top: 14px; font-size: 12px; color: var(--ink-muted); }
+    footer .legal-links { margin-top: 14px; font-size: 12px; color: var(--ink-muted); line-height: 2; }
   </style>
 </head>
 <body>
@@ -892,7 +970,10 @@ function buildCrawlerHtml({ title, description, canonicalUrl, shareUrl, ogType =
       <a href="${SITE_ORIGIN}/category/sports">Sports</a>
       <a href="${SITE_ORIGIN}/category/lifestyle">Lifestyle</a>
       <a href="${SITE_ORIGIN}/category/opinion">Opinion</a>
+      <a href="${SITE_ORIGIN}/metromat">Metromat</a>
       <a href="${SITE_ORIGIN}/videos">Videos</a>
+      <a href="${SITE_ORIGIN}/photos">Photos</a>
+      <a href="${SITE_ORIGIN}/epaper">e-Paper</a>
       <a href="${SITE_ORIGIN}/latest">Latest</a>
     </nav>
   </header>
@@ -902,20 +983,56 @@ function buildCrawlerHtml({ title, description, canonicalUrl, shareUrl, ogType =
   </main>
 
   <footer>
-    <p>&copy; ${new Date().getFullYear()} NP News Metro. Independent Digital Journalism. All rights reserved.</p>
+    <p>&copy; ${new Date().getFullYear()} ${escapeHtml(ENTITY_NAME)}. Independent Digital Journalism. All rights reserved.</p>
     <div class="legal-links">
-      <a href="${SITE_ORIGIN}/about">About Us</a> &bull; 
-      <a href="${SITE_ORIGIN}/editorial-team">Editorial Team</a> &bull; 
-      <a href="${SITE_ORIGIN}/ethics">Code of Ethics</a> &bull; 
-      <a href="${SITE_ORIGIN}/corrections">Corrections Policy</a> &bull; 
-      <a href="${SITE_ORIGIN}/privacy">Privacy Policy</a> &bull; 
-      <a href="${SITE_ORIGIN}/terms">Terms of Service</a> &bull; 
-      <a href="${SITE_ORIGIN}/cookie-policy">Cookie Policy</a> &bull; 
-      <a href="${SITE_ORIGIN}/disclaimer">Disclaimer</a> &bull; 
-      <a href="${SITE_ORIGIN}/contact">Contact Us</a> &bull; 
+      <a href="${SITE_ORIGIN}/epaper">e-Paper</a> &bull;
+      <a href="${SITE_ORIGIN}/about">About Us</a> &bull;
+      <a href="${SITE_ORIGIN}/editorial-team">Editorial Team</a> &bull;
+      <a href="${SITE_ORIGIN}/ethics">Code of Ethics</a> &bull;
+      <a href="${SITE_ORIGIN}/corrections">Corrections Policy</a> &bull;
+      <a href="${SITE_ORIGIN}/advertise">Advertise</a> &bull;
+      <a href="${SITE_ORIGIN}/privacy">Privacy Policy</a> &bull;
+      <a href="${SITE_ORIGIN}/terms">Terms &amp; Conditions</a> &bull;
+      <a href="${SITE_ORIGIN}/cookie-policy">Cookie Policy</a> &bull;
+      <a href="${SITE_ORIGIN}/disclaimer">Disclaimer</a> &bull;
+      <a href="${SITE_ORIGIN}/contact">Contact Us</a> &bull;
       <a href="${SITE_ORIGIN}/sitemap.xml">XML Sitemap</a>
     </div>
   </footer>
+</body>
+</html>`;
+}
+
+function renderNotFoundHtml(title, heading, message, backUrl = `${SITE_ORIGIN}/`, backLabel = "मुख्य पृष्ठ पर वापस जाएं") {
+  return `<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>${escapeHtml(title)}</title>
+</head>
+<body style="font-family: sans-serif; text-align: center; padding: 60px 20px; color: #0f172a; background: #faf8f5;">
+  <h1 style="color: #990000;">${escapeHtml(heading)}</h1>
+  <p>${escapeHtml(message)}</p>
+  <p><a href="${escapeHtml(backUrl)}" style="color: #990000; font-weight: bold;">${escapeHtml(backLabel)} &rarr;</a></p>
+</body>
+</html>`;
+}
+
+function renderServiceUnavailableHtml() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Temporarily Unavailable | NP News Metro</title>
+</head>
+<body style="font-family: sans-serif; text-align: center; padding: 60px 20px; color: #0f172a; background: #faf8f5;">
+  <h1 style="color: #990000;">503 — Service Temporarily Unavailable</h1>
+  <p>Our newsroom archive could not be reached right now. Please try again shortly.</p>
+  <p><a href="${SITE_ORIGIN}/" style="color: #990000; font-weight: bold;">Return to Homepage &rarr;</a></p>
 </body>
 </html>`;
 }
@@ -935,7 +1052,7 @@ export default async function handler(req, res) {
     try {
       if (cleanSlug) cleanSlug = decodeURIComponent(cleanSlug).trim();
       if (cleanCategory) cleanCategory = decodeURIComponent(cleanCategory).trim().toLowerCase();
-    } catch (e) {}
+    } catch {}
 
     if (!cleanSlug && pathParam) {
       const parts = pathParam.replace(/^\/+|\/+$/g, "").split("/");
@@ -947,6 +1064,37 @@ export default async function handler(req, res) {
       }
     }
 
+    const normalizedSlug = (cleanSlug || "").toLowerCase();
+
+    // 0. RESTRICTED ROUTES (never index)
+    if (["admin", "login", "auth", "wp-admin"].includes(normalizedSlug) || ["admin", "auth"].includes(cleanCategory)) {
+      return sendResponse(
+        res,
+        404,
+        "text/html; charset=utf-8",
+        renderNotFoundHtml("404 - Page Not Found | NP News Metro", "404 — Page Not Available", "This path is not publicly indexed.")
+      );
+    }
+
+    // 0B. SEARCH ROUTE (/search)
+    if (normalizedSlug === "search" && !cleanCategory) {
+      const searchHtml = buildCrawlerHtml({
+        title: "Search News & Archive | NP News Metro",
+        description: "Search breaking news, investigative reporting, and archives across NP News Metro.",
+        canonicalUrl: `${SITE_ORIGIN}/search`,
+        ogType: "website",
+        ogImage: DEFAULT_OG_IMAGE,
+        robotsMeta: "noindex, follow",
+        googleNewsMeta: "noindex, follow",
+        bodyHtml: `
+          <div class="breadcrumbs"><a href="${SITE_ORIGIN}/">Home</a> &rsaquo; <span>Search</span></div>
+          <h1>Search NP News Metro</h1>
+          <p class="dek">Explore breaking news, investigative reports, politics, business, technology, and regional dispatches from across India.</p>
+        `
+      });
+      return sendResponse(res, 200, "text/html; charset=utf-8", searchHtml);
+    }
+
     // 1. HOMEPAGE CRAWLER PRE-RENDERER
     if (isHomepageReq || (!cleanSlug && !cleanCategory && !pathParam)) {
       const homeCacheKey = "view:homepage_crawler";
@@ -956,8 +1104,9 @@ export default async function handler(req, res) {
       }
 
       let homeArticles = [];
+      let homeDbOk = false;
       try {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from("articles")
           .select("title, title_hi, slug, excerpt, dek_hi, featured_image_url, published_at, author_name, is_lead, is_breaking_news, categories(name, slug)")
           .eq("status", "published")
@@ -965,42 +1114,33 @@ export default async function handler(req, res) {
           .order("published_at", { ascending: false, nullsFirst: false })
           .limit(30);
 
-        if (data && data.length > 0) {
-          homeArticles = data.filter(a => a.slug && !a.slug.includes('unauthorized') && a.title !== 'Unauthorized Article Attempt');
+        if (!error) {
+          homeDbOk = true;
+          if (data && data.length > 0) {
+            homeArticles = data.filter(isValidPublishedArticle);
+          }
         }
-      } catch (e) {}
+      } catch {}
 
-      if (homeArticles.length === 0) {
-        homeArticles = FALLBACK_ARTICLES.map(a => ({
-          title: a.title,
-          slug: a.slug,
-          excerpt: a.caption || a.title,
-          featured_image_url: a.featuredImage,
-          published_at: a.publishedAt,
-          author_name: "NP News Metro Bureau",
-          categories: { name: a.category.toUpperCase(), slug: a.category }
-        }));
-      }
-
-      const leadStory = homeArticles[0] || homeArticles[0];
-      const leadCat = leadStory?.categories?.slug || "india";
-      const leadImage = leadStory?.featured_image_url ? getAbsoluteUrl(leadStory.featured_image_url) : DEFAULT_OG_IMAGE;
+      const leadStory = homeArticles[0] || null;
+      const leadCat = leadStory ? normalizeCategorySlug(leadStory.categories?.slug) : "india";
+      const leadImage = leadStory?.featured_image_url ? getAbsoluteUrl(leadStory.featured_image_url, leadStory.slug) : DEFAULT_OG_IMAGE;
       const secondaryStories = homeArticles.slice(1, 7);
       const categoryStories = homeArticles.slice(7);
 
-      const homeBodyHtml = `
+      const homeBodyHtml = homeArticles.length > 0 ? `
         <div class="lead-section" style="margin-bottom: 32px; background: #ffffff; border: 1px solid var(--border); border-radius: 4px; padding: 24px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-          <span style="background: var(--primary); color: #fff; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 2px; text-transform: uppercase;">Lead Investigation</span>
+          <span style="background: var(--primary); color: #fff; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 2px; text-transform: uppercase;">Lead Report</span>
           <h1 style="margin: 14px 0 10px 0;"><a href="${SITE_ORIGIN}/${leadCat}/${escapeHtml(leadStory.slug)}" style="color: var(--ink); text-decoration: none;">${escapeHtml(leadStory.title_hi || leadStory.title)}</a></h1>
           <p class="dek">${escapeHtml(leadStory.dek_hi || leadStory.excerpt || leadStory.title)}</p>
           <div class="byline">By ${escapeHtml(leadStory.author_name || "NP News Metro Bureau")} &bull; Published ${new Date(leadStory.published_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</div>
-          ${leadImage ? `<a href="${SITE_ORIGIN}/${leadCat}/${escapeHtml(leadStory.slug)}"><img src="${leadImage}" alt="${escapeHtml(leadStory.title)}" class="featured-img" /></a>` : ""}
+          ${leadImage ? `<a href="${SITE_ORIGIN}/${leadCat}/${escapeHtml(leadStory.slug)}"><img src="${escapeHtml(leadImage)}" alt="${escapeHtml(leadStory.title)}" class="featured-img" /></a>` : ""}
         </div>
 
         <h2 style="font-size: 24px;">Top National Headlines &amp; Ground Reports</h2>
         <div class="stories-grid">
           ${secondaryStories.map(a => {
-            const catSlug = a.categories?.slug || "india";
+            const catSlug = normalizeCategorySlug(a.categories?.slug);
             const catName = a.categories?.name || CATEGORY_NAMES[catSlug] || catSlug.toUpperCase();
             return `
               <article class="story-card">
@@ -1016,7 +1156,7 @@ export default async function handler(req, res) {
         <h2 style="font-size: 24px; margin-top: 36px;">Latest Dispatches Across Desks</h2>
         <div class="stories-grid">
           ${categoryStories.map(a => {
-            const catSlug = a.categories?.slug || "india";
+            const catSlug = normalizeCategorySlug(a.categories?.slug);
             const catName = a.categories?.name || CATEGORY_NAMES[catSlug] || catSlug.toUpperCase();
             return `
               <article class="story-card">
@@ -1031,44 +1171,48 @@ export default async function handler(req, res) {
 
         <div class="editorial-statement" style="margin-top: 40px; padding: 24px; background: #ffffff; border: 1px solid var(--border); border-radius: 4px;">
           <h3 style="font-family: Georgia, serif; font-size: 20px; margin-top: 0; color: var(--primary);">About NP News Metro Journalism</h3>
-          <p style="font-size: 15px; color: #334155; line-height: 1.7;">NP News Metro is an independent Indian digital newspaper committed to fact-verified, fearless journalism upholding public accountability, constitutional values, and democratic integrity. Our national newsroom operates across New Delhi, Lucknow, Chandigarh, Dehradun, and Patna, delivering multi-perspective reports in Hindi and English.</p>
+          <p style="font-size: 15px; color: #334155; line-height: 1.7;">NP News Metro, published by ${escapeHtml(ENTITY_NAME)}, is an independent Indian digital newspaper committed to fact-verified journalism upholding public accountability, constitutional values, and democratic integrity across India in Hindi and English.</p>
+        </div>
+      ` : `
+        <div class="editorial-statement" style="padding: 28px; background: #ffffff; border: 1px solid var(--border); border-radius: 4px;">
+          <h1 style="margin-top: 0;">NP News Metro — Real News. Real Impact.</h1>
+          <p class="dek">Independent Indian digital newspaper delivering verified reporting across politics, national affairs, business, technology, culture, and regional desks in Hindi and English.</p>
+          <p style="font-size: 15px; color: #334155; line-height: 1.7;">Browse our primary coverage desks: <a href="${SITE_ORIGIN}/category/india">India</a>, <a href="${SITE_ORIGIN}/category/politics">Politics</a>, <a href="${SITE_ORIGIN}/category/business">Business</a>, <a href="${SITE_ORIGIN}/category/technology">Technology</a>, <a href="${SITE_ORIGIN}/metromat">Metromat</a>, and <a href="${SITE_ORIGIN}/epaper">Daily e-Paper</a>.</p>
         </div>
       `;
 
       const homeJsonLd = {
         "@context": "https://schema.org",
         "@graph": [
-          {
-            "@type": "NewsMediaOrganization",
-            "@id": `${SITE_ORIGIN}/#organization`,
-            "name": "NP News Metro",
-            "url": SITE_ORIGIN,
-            "logo": `${SITE_ORIGIN}/logo.png`,
-            "sameAs": ["https://twitter.com/NPNewsMetro"]
-          },
+          getOrganizationJsonLd(),
           {
             "@type": "WebSite",
             "@id": `${SITE_ORIGIN}/#website`,
             "url": SITE_ORIGIN,
             "name": "NP News Metro",
-            "publisher": { "@id": `${SITE_ORIGIN}/#organization` }
+            "publisher": { "@id": `${SITE_ORIGIN}/#organization` },
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": `${SITE_ORIGIN}/search?q={search_term_string}`,
+              "query-input": "required name=search_term_string"
+            }
           },
-          {
+          ...(homeArticles.length > 0 ? [{
             "@type": "ItemList",
             "name": "NP News Metro Top Stories",
             "itemListElement": homeArticles.slice(0, 10).map((a, idx) => ({
               "@type": "ListItem",
               "position": idx + 1,
-              "url": `${SITE_ORIGIN}/${a.categories?.slug || "india"}/${a.slug}`,
-              "name": a.title
+              "url": `${SITE_ORIGIN}/${normalizeCategorySlug(a.categories?.slug)}/${a.slug}`,
+              "name": a.title_hi || a.title
             }))
-          }
+          }] : [])
         ]
       };
 
       const homeHtml = buildCrawlerHtml({
         title: "NP News Metro – Latest India, Politics & Business News",
-        description: "NP News Metro delivers real news, hard-hitting investigative journalism, politics, economy, technology, sports, and culture across India.",
+        description: "NP News Metro delivers real news, investigative journalism, politics, business, technology, sports, and culture across India.",
         canonicalUrl: `${SITE_ORIGIN}/`,
         ogType: "website",
         ogImage: DEFAULT_OG_IMAGE,
@@ -1076,15 +1220,106 @@ export default async function handler(req, res) {
         bodyHtml: homeBodyHtml
       });
 
-      setShareCache(homeCacheKey, homeHtml);
-      return sendResponse(res, 200, "text/html; charset=utf-8", homeHtml);
+      if (homeDbOk && homeArticles.length > 0) {
+        setShareCache(homeCacheKey, homeHtml);
+      }
+      return sendResponse(res, 200, "text/html; charset=utf-8", homeHtml, !homeDbOk);
     }
 
-    // 2. STATIC LEGAL & TRUST PAGES
-    const normalizedSlug = (cleanSlug || "").toLowerCase();
+    // 2A. DAILY DIGITAL EDITION / E-PAPER (/epaper, /e-paper)
+    const resolvedStaticKey = STATIC_ALIASES[normalizedSlug] || normalizedSlug;
+    if (resolvedStaticKey === "epaper" && !cleanCategory) {
+      const epaperCacheKey = "static:epaper";
+      const cachedEpaper = shareWarmCache.get(epaperCacheKey);
+      if (cachedEpaper && Date.now() - cachedEpaper.timestamp < SHARE_CACHE_TTL) {
+        return sendResponse(res, 200, "text/html; charset=utf-8", cachedEpaper.html);
+      }
+
+      let editionArticles = [];
+      let dbOk = false;
+      try {
+        const { data, error } = await supabase
+          .from("articles")
+          .select("title, title_hi, slug, excerpt, dek_hi, featured_image_url, published_at, author_name, categories(slug, name)")
+          .eq("status", "published")
+          .not("published_at", "is", null)
+          .order("published_at", { ascending: false })
+          .limit(24);
+        if (!error) {
+          dbOk = true;
+          if (data && data.length > 0) {
+            editionArticles = data.filter(isValidPublishedArticle);
+          }
+        }
+      } catch {}
+
+      const editionDateLabel = new Date().toLocaleDateString("en-IN", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+      });
+
+      const epaperBodyHtml = `
+        <div class="breadcrumbs">
+          <a href="${SITE_ORIGIN}/">Home</a> &rsaquo; <span>Daily Digital Edition (e-Paper)</span>
+        </div>
+        <div style="margin-bottom: 24px; background: #ffffff; border: 1px solid var(--border); border-radius: 4px; padding: 24px;">
+          <span style="background: var(--primary); color: #fff; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 2px; text-transform: uppercase;">Daily Digital Edition • ${escapeHtml(editionDateLabel)}</span>
+          <h1 style="margin: 12px 0 8px 0;">NP News Metro e-Paper &amp; Daily News Digest</h1>
+          <p class="dek" style="margin-bottom: 10px;">Today's curated headlines, policy dispatches, and ground reports from ${escapeHtml(ENTITY_NAME)} (RNI: DEL HIN/2010/31544).</p>
+        </div>
+        ${editionArticles.length > 0 ? `
+          <div class="stories-grid">
+            ${editionArticles.map(a => {
+              const aCat = normalizeCategorySlug(a.categories?.slug);
+              const aCatName = a.categories?.name || CATEGORY_NAMES[aCat] || aCat.toUpperCase();
+              return `
+                <article class="story-card">
+                  <span class="meta" style="color: var(--primary);">${escapeHtml(aCatName)}</span>
+                  <h3><a href="${SITE_ORIGIN}/${aCat}/${escapeHtml(a.slug)}">${escapeHtml(a.title_hi || a.title)}</a></h3>
+                  <p>${escapeHtml(a.dek_hi || a.excerpt || a.title)}</p>
+                  <div class="meta">${new Date(a.published_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} &bull; By ${escapeHtml(a.author_name || "NP News Metro Desk")}</div>
+                </article>
+              `;
+            }).join("\n")}
+          </div>
+        ` : `
+          <div class="callout-box">
+            <p style="margin: 0;">Explore our live news desks directly via <a href="${SITE_ORIGIN}/latest">Latest News</a>, <a href="${SITE_ORIGIN}/category/india">India</a>, <a href="${SITE_ORIGIN}/category/politics">Politics</a>, and <a href="${SITE_ORIGIN}/category/business">Business</a>.</p>
+          </div>
+        `}
+      `;
+
+      const epaperJsonLd = {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "name": "Daily Digital Edition (e-Paper) | NP News Metro",
+        "description": "NP News Metro Daily Digital Edition & E-Digest presenting today's top verified news headlines across desks.",
+        "url": `${SITE_ORIGIN}/epaper`,
+        "publisher": getOrganizationJsonLd()
+      };
+
+      const epaperHtml = buildCrawlerHtml({
+        title: "Daily Digital Edition (e-Paper) | NP News Metro",
+        description: "NP News Metro Daily Digital Edition & E-Digest presenting today's verified news headlines across national, political, business, and regional desks.",
+        canonicalUrl: `${SITE_ORIGIN}/epaper`,
+        ogType: "website",
+        ogImage: DEFAULT_OG_IMAGE,
+        jsonLd: epaperJsonLd,
+        bodyHtml: epaperBodyHtml
+      });
+
+      if (dbOk && editionArticles.length > 0) {
+        setShareCache(epaperCacheKey, epaperHtml);
+      }
+      return sendResponse(res, 200, "text/html; charset=utf-8", epaperHtml, !dbOk);
+    }
+
+    // 2B. STATIC LEGAL & TRUST PAGES
     const staticKey = STATIC_ALIASES[normalizedSlug] || (STATIC_PAGES[normalizedSlug] ? normalizedSlug : null);
 
-    if (staticKey && STATIC_PAGES[staticKey]) {
+    if (staticKey && STATIC_PAGES[staticKey] && !cleanCategory) {
       const pageData = STATIC_PAGES[staticKey];
       const pageCacheKey = `static:${staticKey}`;
       const cachedStatic = shareWarmCache.get(pageCacheKey);
@@ -1116,7 +1351,7 @@ export default async function handler(req, res) {
 
           <div style="margin-top: 36px; padding: 20px; background: #f8fafc; border-top: 2px solid var(--primary); border-radius: 2px;">
             <p style="margin: 0; font-size: 13px; color: #475569;">
-              <strong>Editorial Transparency:</strong> For inquiries regarding our standards, editorial guidelines, or legal compliance, contact our senior newsroom desk directly at <a href="mailto:editor@npnewsmetro.com" style="color: var(--primary); font-weight: bold;">editor@npnewsmetro.com</a>.
+              <strong>Editorial Transparency:</strong> Published by ${escapeHtml(ENTITY_NAME)} (Grievance Officer: ${escapeHtml(GRIEVANCE_OFFICER)}). For editorial inquiries, corrections, or compliance matters, contact <a href="mailto:${CANONICAL_EMAIL}" style="color: var(--primary); font-weight: bold;">${CANONICAL_EMAIL}</a>.
             </p>
           </div>
         </article>
@@ -1128,12 +1363,7 @@ export default async function handler(req, res) {
         "name": pageData.title,
         "description": pageData.description,
         "url": pageCanonical,
-        "publisher": {
-          "@type": "NewsMediaOrganization",
-          "name": "NP News Metro",
-          "url": SITE_ORIGIN,
-          "logo": `${SITE_ORIGIN}/logo.png`
-        }
+        "publisher": getOrganizationJsonLd()
       };
 
       const staticHtml = buildCrawlerHtml({
@@ -1151,7 +1381,7 @@ export default async function handler(req, res) {
     }
 
     // 3A. VIDEOS HUB PRE-RENDERER (/videos)
-    if (normalizedSlug === "videos" && (!cleanCategory || cleanCategory === "videos")) {
+    if ((normalizedSlug === "videos" && (!cleanCategory || cleanCategory === "videos")) || (cleanCategory === "videos" && !cleanSlug)) {
       const vidHubCacheKey = "hub:videos";
       const cachedVidHub = shareWarmCache.get(vidHubCacheKey);
       if (cachedVidHub && Date.now() - cachedVidHub.timestamp < SHARE_CACHE_TTL) {
@@ -1159,20 +1389,25 @@ export default async function handler(req, res) {
       }
 
       let hubVideos = [];
+      let dbOk = false;
       try {
-        const { data: vList } = await supabase
+        const { data: vList, error } = await supabase
           .from("videos")
-          .select("title, description, thumbnail_url, youtube_url, published_at, slug")
+          .select("title, description, thumbnail_url, youtube_url, youtube_video_id, published_at, slug")
+          .eq("status", "published")
           .order("published_at", { ascending: false })
           .limit(30);
-        if (vList && vList.length > 0) hubVideos = vList;
-      } catch (e) {}
+        if (!error) {
+          dbOk = true;
+          if (vList && vList.length > 0) {
+            hubVideos = vList.filter(v => v.slug && v.title);
+          }
+        }
+      } catch {}
 
-      if (hubVideos.length === 0) {
-        hubVideos = FALLBACK_VIDEOS;
-      }
-
-      const topThumb = hubVideos[0]?.thumbnail_url ? getAbsoluteUrl(hubVideos[0].thumbnail_url) : DEFAULT_OG_IMAGE;
+      const topThumb = hubVideos[0]?.thumbnail_url
+        ? getAbsoluteUrl(hubVideos[0].thumbnail_url, hubVideos[0].slug)
+        : (hubVideos[0]?.youtube_video_id ? `https://img.youtube.com/vi/${hubVideos[0].youtube_video_id}/hqdefault.jpg` : DEFAULT_OG_IMAGE);
       const vidBodyHtml = `
         <div class="breadcrumbs">
           <a href="${SITE_ORIGIN}/">Home</a> &rsaquo; <span>Videos &amp; Broadcasts</span>
@@ -1181,23 +1416,29 @@ export default async function handler(req, res) {
           <h1 style="margin-bottom: 8px;">Videos &amp; Special Video Reports</h1>
           <p class="dek">Watch ground reports, investigative documentaries, executive interviews, and video journalism from NP News Metro.</p>
         </div>
-        <div class="stories-grid">
-          ${hubVideos.map(v => {
-            const vDate = new Date(v.published_at || Date.now()).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
-            const vImg = v.thumbnail_url || DEFAULT_OG_IMAGE;
-            return `
-              <article class="story-card">
-                <a href="${SITE_ORIGIN}/videos/${escapeHtml(v.slug)}">
-                  <img src="${getAbsoluteUrl(vImg)}" alt="${escapeHtml(v.title)}" style="width: 100%; height: 180px; object-fit: cover; border-radius: 4px; margin-bottom: 10px;" />
-                </a>
-                <span class="meta" style="color: var(--primary);">Video Dispatch</span>
-                <h3><a href="${SITE_ORIGIN}/videos/${escapeHtml(v.slug)}">${escapeHtml(v.title)}</a></h3>
-                <p>${escapeHtml(v.description || v.title)}</p>
-                <div class="meta">${vDate} &bull; NP News Metro Video Bureau</div>
-              </article>
-            `;
-          }).join("\n")}
-        </div>
+        ${hubVideos.length > 0 ? `
+          <div class="stories-grid">
+            ${hubVideos.map(v => {
+              const vDate = new Date(v.published_at || Date.now()).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+              const vImg = v.thumbnail_url || (v.youtube_video_id ? `https://img.youtube.com/vi/${v.youtube_video_id}/hqdefault.jpg` : DEFAULT_OG_IMAGE);
+              return `
+                <article class="story-card">
+                  <a href="${SITE_ORIGIN}/videos/${escapeHtml(v.slug)}">
+                    <img src="${escapeHtml(getAbsoluteUrl(vImg, v.slug))}" alt="${escapeHtml(v.title)}" style="width: 100%; height: 180px; object-fit: cover; border-radius: 4px; margin-bottom: 10px;" />
+                  </a>
+                  <span class="meta" style="color: var(--primary);">Video Dispatch</span>
+                  <h3><a href="${SITE_ORIGIN}/videos/${escapeHtml(v.slug)}">${escapeHtml(v.title)}</a></h3>
+                  <p>${escapeHtml(v.description || v.title)}</p>
+                  <div class="meta">${vDate} &bull; NP News Metro Video Bureau</div>
+                </article>
+              `;
+            }).join("\n")}
+          </div>
+        ` : `
+          <div class="callout-box">
+            <p style="margin: 0;">No published video broadcasts are currently available. Explore our latest reporting on <a href="${SITE_ORIGIN}/latest">Latest News</a>.</p>
+          </div>
+        `}
       `;
 
       const vidJsonLd = {
@@ -1206,7 +1447,7 @@ export default async function handler(req, res) {
         "name": "Videos & Special Video Reports | NP News Metro",
         "url": `${SITE_ORIGIN}/videos`,
         "description": "Watch ground reports, investigative documentaries, executive interviews, and video journalism from NP News Metro.",
-        "publisher": { "@type": "NewsMediaOrganization", "name": "NP News Metro", "url": SITE_ORIGIN, "logo": `${SITE_ORIGIN}/logo.png` }
+        "publisher": getOrganizationJsonLd()
       };
 
       const vidHtml = buildCrawlerHtml({
@@ -1219,12 +1460,14 @@ export default async function handler(req, res) {
         bodyHtml: vidBodyHtml
       });
 
-      setShareCache(vidHubCacheKey, vidHtml);
-      return sendResponse(res, 200, "text/html; charset=utf-8", vidHtml);
+      if (dbOk && hubVideos.length > 0) {
+        setShareCache(vidHubCacheKey, vidHtml);
+      }
+      return sendResponse(res, 200, "text/html; charset=utf-8", vidHtml, !dbOk);
     }
 
-    // 3B. PHOTOS & GALLERIES HUB PRE-RENDERER (/photos, /gallery)
-    if (normalizedSlug === "photos" || normalizedSlug === "gallery" || cleanCategory === "photos") {
+    // 3B. PHOTOS & VISUAL JOURNALISM HUB PRE-RENDERER (/photos, /gallery, /photos/:slug)
+    if (normalizedSlug === "photos" || normalizedSlug === "gallery" || cleanCategory === "photos" || cleanCategory === "gallery") {
       const photoHubKey = "hub:photos";
       const cachedPhotos = shareWarmCache.get(photoHubKey);
       if (cachedPhotos && Date.now() - cachedPhotos.timestamp < SHARE_CACHE_TTL) {
@@ -1232,55 +1475,59 @@ export default async function handler(req, res) {
       }
 
       let photoArticles = [];
+      let dbOk = false;
       try {
-        const { data: pList } = await supabase
+        const { data: pList, error } = await supabase
           .from("articles")
-          .select("title, title_hi, slug, excerpt, dek_hi, featured_image_url, published_at, categories(slug, name)")
+          .select("title, title_hi, slug, excerpt, dek_hi, featured_image_url, featured_image_caption, published_at, author_name, categories(slug, name)")
           .eq("status", "published")
           .not("featured_image_url", "is", null)
+          .not("published_at", "is", null)
           .order("published_at", { ascending: false })
           .limit(24);
-        if (pList && pList.length > 0) photoArticles = pList;
-      } catch (e) {}
+        if (!error) {
+          dbOk = true;
+          if (pList && pList.length > 0) {
+            photoArticles = pList.filter(a => isValidPublishedArticle(a) && a.featured_image_url);
+          }
+        }
+      } catch {}
 
-      if (photoArticles.length === 0) {
-        photoArticles = FALLBACK_ARTICLES.slice(0, 10).map(a => ({
-          title: a.title,
-          slug: a.slug,
-          excerpt: a.caption || a.title,
-          featured_image_url: a.featuredImage,
-          published_at: a.publishedAt,
-          categories: { slug: a.category, name: CATEGORY_NAMES[a.category] || a.category.toUpperCase() }
-        }));
-      }
-
-      const topPhoto = photoArticles[0]?.featured_image_url ? getAbsoluteUrl(photoArticles[0].featured_image_url) : DEFAULT_OG_IMAGE;
+      const topPhoto = photoArticles[0]?.featured_image_url ? getAbsoluteUrl(photoArticles[0].featured_image_url, photoArticles[0].slug) : DEFAULT_OG_IMAGE;
       const photoBodyHtml = `
         <div class="breadcrumbs">
           <a href="${SITE_ORIGIN}/">Home</a> &rsaquo; <span>Photo Galleries &amp; Visual Journalism</span>
         </div>
         <div style="margin-bottom: 24px;">
           <h1 style="margin-bottom: 8px;">Photo Galleries &amp; Visual Journalism</h1>
-          <p class="dek">Curated photographic essays, high-resolution dispatches, and on-ground photojournalism from across India.</p>
+          <p class="dek">Curated photographic dispatches, featured field imagery, and visual journalism from published NP News Metro reports across India.</p>
         </div>
-        <div class="stories-grid">
-          ${photoArticles.map(p => {
-            const pCat = p.categories?.slug || "india";
-            const pDate = new Date(p.published_at || Date.now()).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
-            const pImg = p.featured_image_url || DEFAULT_OG_IMAGE;
-            return `
-              <article class="story-card">
-                <a href="${SITE_ORIGIN}/${pCat}/${escapeHtml(p.slug)}">
-                  <img src="${getAbsoluteUrl(pImg)}" alt="${escapeHtml(p.title)}" style="width: 100%; height: 200px; object-fit: cover; border-radius: 4px; margin-bottom: 10px;" />
-                </a>
-                <span class="meta" style="color: var(--primary);">Photo Essay</span>
-                <h3><a href="${SITE_ORIGIN}/${pCat}/${escapeHtml(p.slug)}">${escapeHtml(p.title_hi || p.title)}</a></h3>
-                <p>${escapeHtml(p.dek_hi || p.excerpt || p.title)}</p>
-                <div class="meta">${pDate} &bull; NP News Metro Photo Desk</div>
-              </article>
-            `;
-          }).join("\n")}
-        </div>
+        ${photoArticles.length > 0 ? `
+          <div class="stories-grid">
+            ${photoArticles.map(p => {
+              const pCat = normalizeCategorySlug(p.categories?.slug);
+              const pCatName = p.categories?.name || CATEGORY_NAMES[pCat] || pCat.toUpperCase();
+              const pDate = new Date(p.published_at || Date.now()).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+              const pImg = getAbsoluteUrl(p.featured_image_url, p.slug);
+              const pCaption = p.featured_image_caption || p.dek_hi || p.excerpt || p.title;
+              return `
+                <article class="story-card">
+                  <a href="${SITE_ORIGIN}/${pCat}/${escapeHtml(p.slug)}">
+                    <img src="${escapeHtml(pImg)}" alt="${escapeHtml(p.title_hi || p.title)}" style="width: 100%; height: 200px; object-fit: cover; border-radius: 4px; margin-bottom: 10px;" />
+                  </a>
+                  <span class="meta" style="color: var(--primary);">${escapeHtml(pCatName)} &bull; Photo Dispatch</span>
+                  <h3><a href="${SITE_ORIGIN}/${pCat}/${escapeHtml(p.slug)}">${escapeHtml(p.title_hi || p.title)}</a></h3>
+                  <p>${escapeHtml(pCaption)}</p>
+                  <div class="meta">${pDate} &bull; ${escapeHtml(p.author_name || "NP News Metro Photo Desk")}</div>
+                </article>
+              `;
+            }).join("\n")}
+          </div>
+        ` : `
+          <div class="callout-box">
+            <p style="margin: 0;">No photo journalism dispatches are currently available. Visit <a href="${SITE_ORIGIN}/latest">Latest News</a> for current reports.</p>
+          </div>
+        `}
       `;
 
       const photoJsonLd = {
@@ -1288,13 +1535,13 @@ export default async function handler(req, res) {
         "@type": "CollectionPage",
         "name": "Photo Galleries & Visual Journalism | NP News Metro",
         "url": `${SITE_ORIGIN}/photos`,
-        "description": "Curated photographic essays, high-resolution dispatches, and on-ground photojournalism from across India.",
-        "publisher": { "@type": "NewsMediaOrganization", "name": "NP News Metro", "url": SITE_ORIGIN, "logo": `${SITE_ORIGIN}/logo.png` }
+        "description": "Curated photographic dispatches and on-ground photojournalism from published NP News Metro reports across India.",
+        "publisher": getOrganizationJsonLd()
       };
 
       const photoHtml = buildCrawlerHtml({
         title: "Photo Galleries & Visual Journalism | NP News Metro",
-        description: "Curated photographic essays, high-resolution dispatches, and on-ground photojournalism from across India.",
+        description: "Curated photographic dispatches and on-ground photojournalism from published NP News Metro reports across India.",
         canonicalUrl: `${SITE_ORIGIN}/photos`,
         ogType: "website",
         ogImage: topPhoto,
@@ -1302,8 +1549,10 @@ export default async function handler(req, res) {
         bodyHtml: photoBodyHtml
       });
 
-      setShareCache(photoHubKey, photoHtml);
-      return sendResponse(res, 200, "text/html; charset=utf-8", photoHtml);
+      if (dbOk && photoArticles.length > 0) {
+        setShareCache(photoHubKey, photoHtml);
+      }
+      return sendResponse(res, 200, "text/html; charset=utf-8", photoHtml, !dbOk);
     }
 
     // 3C. AUTHOR PROFILE PRE-RENDERER (/author/:id)
@@ -1318,6 +1567,7 @@ export default async function handler(req, res) {
       const knownProfile = resolveKnownAuthorBySlug(cleanSlug);
       const isUuidSlug = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanSlug);
       let authorArticles = [];
+      let authorDbOk = false;
       let authorName = knownProfile?.name || decodeURIComponent(cleanSlug).replace(/^author-/, "").replace(/-/g, " ").replace(/\b\w/g, l => l.toUpperCase());
       let authorNameHi = knownProfile?.nameHi || authorName;
       let authorRole = knownProfile?.role || "Staff Correspondent • NP News Metro";
@@ -1341,16 +1591,18 @@ export default async function handler(req, res) {
           query = query.or(`author_name.ilike.%${safePattern}%`);
         }
 
-        const { data: aList } = await query
+        const { data: aList, error } = await query
           .order("published_at", { ascending: false, nullsFirst: false })
           .limit(20);
 
-        if (aList && aList.length > 0) {
-          authorArticles = aList.filter(a => a.slug && !a.slug.includes("unauthorized") && a.title !== "Unauthorized Article Attempt");
+        if (!error) {
+          authorDbOk = true;
+          if (aList && aList.length > 0) {
+            authorArticles = aList.filter(isValidPublishedArticle);
+          }
         }
-      } catch (e) {}
+      } catch {}
 
-      // For Editorial Desk (or known masthead members with no direct bylines), populate latest verified newsroom dispatches so the profile is never thin/empty (prevents Soft 404)
       let isDeskFallbackFeed = false;
       if (isEditorialDesk && authorArticles.length < 6) {
         try {
@@ -1364,42 +1616,30 @@ export default async function handler(req, res) {
           if (latestDesk && latestDesk.length > 0) {
             const seen = new Set(authorArticles.map(a => a.slug));
             for (const item of latestDesk) {
-              if (item.slug && !seen.has(item.slug) && !item.slug.includes("unauthorized") && item.title !== "Unauthorized Article Attempt") {
+              if (isValidPublishedArticle(item) && !seen.has(item.slug)) {
                 authorArticles.push(item);
                 seen.add(item.slug);
               }
             }
             isDeskFallbackFeed = true;
           }
-        } catch (e) {}
-
-        if (authorArticles.length === 0) {
-          authorArticles = FALLBACK_ARTICLES.slice(0, 12).map(a => ({
-            title: a.title,
-            slug: a.slug,
-            excerpt: a.caption || a.title,
-            featured_image_url: a.featuredImage,
-            published_at: a.publishedAt,
-            author_name: "NP News Metro Editorial Desk",
-            categories: { slug: a.category, name: CATEGORY_NAMES[a.category] || a.category.toUpperCase() }
-          }));
-          isDeskFallbackFeed = true;
-        }
+        } catch {}
       } else if (!knownProfile && !isUuidSlug && authorArticles.length === 0) {
-        // Unknown author with zero articles -> return real HTTP 404 instead of a Soft 404
-        return sendResponse(res, 404, "text/html; charset=utf-8", `<!DOCTYPE html>
-<html lang="hi">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="robots" content="noindex, nofollow" />
-  <title>404 - Author Not Found | NP News Metro</title>
-</head>
-<body style="font-family: sans-serif; text-align: center; padding: 60px 20px;">
-  <h1 style="color: #990000;">404 — Journalist Profile Not Found</h1>
-  <p>The requested author profile could not be found on NP News Metro.</p>
-  <p><a href="${SITE_ORIGIN}/editorial-team" style="color: #990000; font-weight: bold;">View Editorial Team &amp; Masthead &rarr;</a></p>
-</body>
-</html>`);
+        if (!authorDbOk) {
+          return sendResponse(res, 503, "text/html; charset=utf-8", renderServiceUnavailableHtml(), true);
+        }
+        return sendResponse(
+          res,
+          404,
+          "text/html; charset=utf-8",
+          renderNotFoundHtml(
+            "404 - Author Not Found | NP News Metro",
+            "404 — Journalist Profile Not Found",
+            "The requested author profile could not be found on NP News Metro.",
+            `${SITE_ORIGIN}/editorial-team`,
+            "View Editorial Team & Masthead"
+          )
+        );
       }
 
       let supplementalDispatches = [];
@@ -1407,7 +1647,7 @@ export default async function handler(req, res) {
         try {
           const pool = await getRelatedArticlesPool();
           if (pool && pool.length > 0) supplementalDispatches = pool.slice(0, 6);
-        } catch (e) {}
+        } catch {}
       }
 
       const canonicalAuthorSlug = knownProfile ? knownProfile.slug : cleanSlug;
@@ -1418,7 +1658,7 @@ export default async function handler(req, res) {
 
       const storiesList = authorArticles.length > 0 ? authorArticles : supplementalDispatches;
       const renderStoryCards = (items) => items.map(a => {
-        const aCat = a.categories?.slug || "india";
+        const aCat = normalizeCategorySlug(a.categories?.slug);
         const aTitle = a.title_hi || a.title;
         const aDate = new Date(a.published_at || Date.now()).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
         const bylineText = a.author_name ? ` &bull; By ${escapeHtml(a.author_name)}` : "";
@@ -1440,8 +1680,8 @@ export default async function handler(req, res) {
           <img src="${escapeHtml(authorAvatar)}" alt="${escapeHtml(authorName)}" style="width: 80px; height: 80px; border-radius: 50%; object-fit: cover; border: 2px solid var(--primary);" onerror="this.src='${DEFAULT_OG_IMAGE}'" />
           <div style="flex: 1; min-width: 250px;">
             <h1 style="margin: 0 0 6px 0; font-size: 26px;">${escapeHtml(authorName)} ${authorNameHi && authorNameHi !== authorName ? `<span style="font-size: 20px; color: var(--ink-muted); font-weight: normal;">(${escapeHtml(authorNameHi)})</span>` : ""}</h1>
-            <p class="dek" style="margin: 0 0 8px 0; color: var(--secondary); font-weight: 600;">${escapeHtml(authorRole)}</p>
-            <p style="margin: 0; font-size: 14px; color: var(--ink-secondary); line-height: 1.6;">${escapeHtml(authorBio)}</p>
+            <p class="dek" style="margin: 0 0 8px 0; font-weight: 600;">${escapeHtml(authorRole)}</p>
+            <p style="margin: 0; font-size: 14px; color: #334155; line-height: 1.6;">${escapeHtml(authorBio)}</p>
           </div>
         </div>
         <h2>${authorArticles.length > 0 ? sectionHeading : "Recent Newsroom Dispatches &amp; Masthead Coverage"}</h2>
@@ -1502,7 +1742,7 @@ export default async function handler(req, res) {
             "itemListElement": storiesList.slice(0, 10).map((a, idx) => ({
               "@type": "ListItem",
               "position": idx + 1,
-              "url": `${SITE_ORIGIN}/${a.categories?.slug || "india"}/${a.slug}`,
+              "url": `${SITE_ORIGIN}/${normalizeCategorySlug(a.categories?.slug)}/${a.slug}`,
               "name": a.title_hi || a.title
             }))
           }] : [])
@@ -1519,78 +1759,107 @@ export default async function handler(req, res) {
         bodyHtml: authorBodyHtml
       });
 
-      setShareCache(authorCacheKey, authorHtml);
-      return sendResponse(res, 200, "text/html; charset=utf-8", authorHtml);
+      if (authorDbOk) {
+        setShareCache(authorCacheKey, authorHtml);
+      }
+      return sendResponse(res, 200, "text/html; charset=utf-8", authorHtml, !authorDbOk);
     }
 
-    // 3D. CATEGORY & NEWS DESK PRE-RENDERER (/category/:slug, /latest, /trending, or direct /:cat)
-    const isCategoryOrDesk = 
+    // 3D. CATEGORY & NEWS DESK PRE-RENDERER (/category/:slug, /latest, /trending, /metromat, or direct /:cat)
+    const isCategoryOrDesk =
       (cleanCategory && !cleanSlug) ||
       cleanCategory === "category" ||
       (!cleanCategory && (
         normalizedSlug === "latest" ||
         normalizedSlug === "trending" ||
-        CATEGORY_NAMES[normalizedSlug]
+        normalizedSlug === "metromat" ||
+        normalizedSlug === "metro-mat" ||
+        normalizedSlug === "economy" ||
+        REAL_CATEGORY_SLUGS.has(normalizedSlug)
       ));
 
     if (isCategoryOrDesk) {
-      let targetCat = (cleanCategory === "category" ? (cleanSlug || cleanCategory) : (cleanCategory || cleanSlug)).toLowerCase();
-      if (targetCat === "metromat" || targetCat === "metro-mat") targetCat = "opinion";
-      if (targetCat === "economy") targetCat = "business";
+      const requestedCatRaw = (cleanCategory === "category" ? (cleanSlug || cleanCategory) : (cleanCategory || cleanSlug)).toLowerCase();
+      const isMetromatRoute = requestedCatRaw === "metromat" || requestedCatRaw === "metro-mat";
+      const isLatest = requestedCatRaw === "latest";
+      const isTrending = requestedCatRaw === "trending";
+      const targetCat = isMetromatRoute
+        ? "opinion"
+        : (requestedCatRaw === "economy" ? "business" : requestedCatRaw);
 
-      const catCacheKey = `cat:${targetCat}`;
+      if (!isLatest && !isTrending && !isMetromatRoute && !REAL_CATEGORY_SLUGS.has(targetCat)) {
+        return sendResponse(
+          res,
+          404,
+          "text/html; charset=utf-8",
+          renderNotFoundHtml(
+            "404 - Category Not Found | NP News Metro",
+            "404 — Category Not Found",
+            "The requested news desk or category does not exist on NP News Metro."
+          )
+        );
+      }
+
+      const catCacheKey = isMetromatRoute ? "cat:metromat" : `cat:${targetCat}`;
       const cachedCat = shareWarmCache.get(catCacheKey);
       if (cachedCat && Date.now() - cachedCat.timestamp < SHARE_CACHE_TTL) {
         return sendResponse(res, 200, "text/html; charset=utf-8", cachedCat.html);
       }
 
-      const isLatest = targetCat === "latest";
-      const isTrending = targetCat === "trending";
-      const catDisplayName = isLatest ? "Latest News" : (isTrending ? "Trending Stories" : (CATEGORY_NAMES[targetCat] || targetCat.toUpperCase()));
-      const canonicalCatUrl = isLatest ? `${SITE_ORIGIN}/latest` : (isTrending ? `${SITE_ORIGIN}/trending` : `${SITE_ORIGIN}/category/${targetCat}`);
+      const catDisplayName = isMetromatRoute
+        ? "Metromat — Editorial Voice, Opinions & Public Pulse"
+        : isLatest
+          ? "Latest News"
+          : isTrending
+            ? "Trending Stories"
+            : (CATEGORY_NAMES[targetCat] || targetCat.toUpperCase());
+
+      const canonicalCatUrl = isMetromatRoute
+        ? `${SITE_ORIGIN}/metromat`
+        : isLatest
+          ? `${SITE_ORIGIN}/latest`
+          : isTrending
+            ? `${SITE_ORIGIN}/trending`
+            : `${SITE_ORIGIN}/category/${targetCat}`;
 
       let catArticles = [];
+      let catDbOk = false;
       try {
         let catQuery = supabase
           .from("articles")
           .select("title, title_hi, slug, excerpt, dek_hi, featured_image_url, published_at, author_name, categories(id, name, slug)")
-          .eq("status", "published");
+          .eq("status", "published")
+          .not("published_at", "is", null);
 
+        let shouldQueryArticles = true;
         if (!isLatest && !isTrending) {
-          const { data: catRow } = await supabase.from("categories").select("id").eq("slug", targetCat).maybeSingle();
+          const { data: catRow, error: catErr } = await supabase.from("categories").select("id").eq("slug", targetCat).maybeSingle();
+          if (catErr) throw catErr;
           if (catRow?.id) {
             catQuery = catQuery.eq("category_id", catRow.id);
+          } else {
+            shouldQueryArticles = false;
+            catArticles = [];
           }
         }
 
-        const { data: catData } = await catQuery.order("published_at", { ascending: false }).limit(30);
-        if (catData && catData.length > 0) {
-          catArticles = catData;
-        }
-      } catch (e) {}
-
-      if (catArticles.length < 6) {
-        const matchingFallbacks = FALLBACK_ARTICLES.filter(
-          a => a.category.toLowerCase() === targetCat || isLatest || isTrending
-        ).map(a => ({
-          title: a.title,
-          slug: a.slug,
-          excerpt: a.caption || a.title,
-          featured_image_url: a.featuredImage,
-          published_at: a.publishedAt,
-          author_name: "NP News Metro Desk",
-          categories: { slug: a.category, name: CATEGORY_NAMES[a.category] || a.category.toUpperCase() }
-        }));
-
-        for (const fb of matchingFallbacks) {
-          if (!catArticles.some(a => a.slug === fb.slug)) {
-            catArticles.push(fb);
+        if (shouldQueryArticles) {
+          const { data: catData, error: listErr } = await catQuery.order("published_at", { ascending: false }).limit(30);
+          if (!listErr) {
+            catDbOk = true;
+            if (catData && catData.length > 0) {
+              catArticles = catData.filter(isValidPublishedArticle);
+            }
           }
         }
-      }
+      } catch {}
 
-      const topCatImage = catArticles.find(a => a.featured_image_url)?.featured_image_url;
-      const catImage = topCatImage ? getAbsoluteUrl(topCatImage) : DEFAULT_OG_IMAGE;
+      const topCatImageItem = catArticles.find(a => a.featured_image_url);
+      const catImage = topCatImageItem ? getAbsoluteUrl(topCatImageItem.featured_image_url, topCatImageItem.slug) : DEFAULT_OG_IMAGE;
+
+      const catDescription = isMetromatRoute
+        ? "The editorial, opinion and analytical desk of NP News Metro — independent analysis, columns, and public pulse."
+        : `Latest breaking headlines, reports, and exclusive analysis in ${catDisplayName} from NP News Metro.`;
 
       const catBodyHtml = `
         <div class="breadcrumbs">
@@ -1598,28 +1867,34 @@ export default async function handler(req, res) {
         </div>
 
         <div style="margin-bottom: 24px;">
-          <h1 style="margin-bottom: 8px;">${escapeHtml(catDisplayName)} &amp; Latest Coverage</h1>
-          <p class="dek">Explore authoritative, fact-verified journalism, policy dispatches, and in-depth investigative reports from NP News Metro's ${escapeHtml(catDisplayName)} desk.</p>
+          <h1 style="margin-bottom: 8px;">${escapeHtml(catDisplayName)}</h1>
+          <p class="dek">${escapeHtml(catDescription)}</p>
         </div>
 
-        <div class="stories-grid">
-          ${catArticles.map(a => {
-            const artCat = a.categories?.slug || targetCat;
-            const artTitle = a.title_hi || a.title;
-            const artExcerpt = a.dek_hi || a.excerpt || a.title;
-            const artDate = new Date(a.published_at || Date.now()).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
-            const artAuthor = a.author_name || "Staff Journalist";
+        ${catArticles.length > 0 ? `
+          <div class="stories-grid">
+            ${catArticles.map(a => {
+              const artCat = normalizeCategorySlug(a.categories?.slug || targetCat);
+              const artTitle = a.title_hi || a.title;
+              const artExcerpt = a.dek_hi || a.excerpt || a.title;
+              const artDate = new Date(a.published_at || Date.now()).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+              const artAuthor = a.author_name || "Staff Journalist";
 
-            return `
-              <article class="story-card">
-                <span class="meta" style="color: var(--primary);">${escapeHtml(catDisplayName)}</span>
-                <h3><a href="${SITE_ORIGIN}/${artCat}/${escapeHtml(a.slug)}">${escapeHtml(artTitle)}</a></h3>
-                <p>${escapeHtml(artExcerpt)}</p>
-                <div class="meta">Published: ${artDate} &bull; By ${escapeHtml(artAuthor)}</div>
-              </article>
-            `;
-          }).join("\n")}
-        </div>
+              return `
+                <article class="story-card">
+                  <span class="meta" style="color: var(--primary);">${escapeHtml(CATEGORY_NAMES[artCat] || catDisplayName)}</span>
+                  <h3><a href="${SITE_ORIGIN}/${artCat}/${escapeHtml(a.slug)}">${escapeHtml(artTitle)}</a></h3>
+                  <p>${escapeHtml(artExcerpt)}</p>
+                  <div class="meta">Published: ${artDate} &bull; By ${escapeHtml(artAuthor)}</div>
+                </article>
+              `;
+            }).join("\n")}
+          </div>
+        ` : `
+          <div class="callout-box">
+            <p style="margin: 0;">No published stories are currently filed under ${escapeHtml(catDisplayName)}. Browse <a href="${SITE_ORIGIN}/latest">Latest News</a> across all desks.</p>
+          </div>
+        `}
 
         <div style="margin-top: 36px; padding: 20px; background: #ffffff; border: 1px solid var(--border); border-radius: 4px;">
           <h3 style="font-family: Georgia, serif; font-size: 18px; margin-top: 0; color: var(--primary);">Editorial Standards for ${escapeHtml(catDisplayName)}</h3>
@@ -1632,19 +1907,14 @@ export default async function handler(req, res) {
         "@type": "CollectionPage",
         "name": `${catDisplayName} | NP News Metro`,
         "url": canonicalCatUrl,
-        "description": `Latest breaking headlines, reports, and exclusive analysis in ${catDisplayName} from NP News Metro.`,
-        "publisher": {
-          "@type": "NewsMediaOrganization",
-          "name": "NP News Metro",
-          "url": SITE_ORIGIN,
-          "logo": `${SITE_ORIGIN}/logo.png`
-        },
+        "description": catDescription,
+        "publisher": getOrganizationJsonLd(),
         "mainEntity": {
           "@type": "ItemList",
           "itemListElement": catArticles.map((a, idx) => ({
             "@type": "ListItem",
             "position": idx + 1,
-            "url": `${SITE_ORIGIN}/${a.categories?.slug || targetCat}/${a.slug}`,
+            "url": `${SITE_ORIGIN}/${normalizeCategorySlug(a.categories?.slug || targetCat)}/${a.slug}`,
             "name": a.title_hi || a.title
           }))
         }
@@ -1652,7 +1922,7 @@ export default async function handler(req, res) {
 
       const catHtml = buildCrawlerHtml({
         title: `${catDisplayName} | NP News Metro`,
-        description: `Latest breaking headlines, reports, and exclusive analysis in ${catDisplayName} from NP News Metro.`,
+        description: catDescription,
         canonicalUrl: canonicalCatUrl,
         ogType: "website",
         ogImage: catImage,
@@ -1660,12 +1930,15 @@ export default async function handler(req, res) {
         bodyHtml: catBodyHtml
       });
 
-      setShareCache(catCacheKey, catHtml);
-      return sendResponse(res, 200, "text/html; charset=utf-8", catHtml);
+      if (catDbOk && catArticles.length > 0) {
+        setShareCache(catCacheKey, catHtml);
+      }
+      return sendResponse(res, 200, "text/html; charset=utf-8", catHtml, !catDbOk);
     }
 
     // 4. SINGLE VIDEO / ARTICLE PRE-RENDERER
     let mediaItem = null;
+    let dbErrorOccurred = false;
     const bypassCache = !!rawVersionParam || req.query?.fresh === "true" || url.searchParams.get("fresh") === "true";
     const articleCacheKey = `item:${cleanCategory}:${cleanSlug || rawSlugParam}:${rawVersionParam || "default"}`;
 
@@ -1678,101 +1951,101 @@ export default async function handler(req, res) {
 
     if (cleanCategory === "videos" && cleanSlug) {
       try {
-        const { data: vData } = await supabase
+        const { data: vData, error: vErr } = await supabase
           .from("videos")
-          .select("title, description, thumbnail_url, youtube_url, published_at, slug")
+          .select("title, description, thumbnail_url, youtube_url, youtube_video_id, published_at, slug")
           .eq("slug", cleanSlug)
+          .eq("status", "published")
           .maybeSingle();
 
-        if (vData) {
+        if (vErr) {
+          dbErrorOccurred = true;
+        } else if (vData) {
+          const ytId = vData.youtube_video_id;
+          const videoUrl = vData.youtube_url || (ytId ? `https://www.youtube.com/watch?v=${ytId}` : `${SITE_ORIGIN}/videos/${cleanSlug}`);
+          const thumb = vData.thumbnail_url || (ytId ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg` : DEFAULT_OG_IMAGE);
           mediaItem = {
             title: vData.title,
             dek: vData.description || vData.title,
             category: "videos",
-            image: vData.thumbnail_url || DEFAULT_OG_IMAGE,
+            image: thumb,
             slug: vData.slug || cleanSlug,
             type: "video.other",
-            videoUrl: vData.youtube_url,
+            videoUrl,
             publishedAt: vData.published_at || new Date().toISOString(),
             author: "NP News Metro Video Bureau",
             paragraphs: [vData.description || vData.title]
           };
         }
-      } catch (e) {}
-
-      if (!mediaItem) {
-        const fbVideo = FALLBACK_VIDEOS.find(v => v.slug === cleanSlug);
-        if (fbVideo) {
-          mediaItem = {
-            title: fbVideo.title,
-            dek: fbVideo.description,
-            category: "videos",
-            image: fbVideo.thumbnailUrl,
-            slug: cleanSlug,
-            type: "video.other",
-            videoUrl: fbVideo.videoUrl,
-            publishedAt: fbVideo.publishedAt,
-            author: "NP News Metro Video Bureau",
-            paragraphs: [fbVideo.description]
-          };
-        }
+      } catch {
+        dbErrorOccurred = true;
       }
     }
 
-    if (!mediaItem && cleanSlug) {
+    if (!mediaItem && cleanSlug && cleanCategory !== "videos") {
       try {
         const ARTICLE_FIELDS = `
-          title, 
+          title,
           title_hi,
-          seo_title, 
-          excerpt, 
+          seo_title,
+          excerpt,
           dek_hi,
           content,
-          meta_description, 
-          featured_image_url, 
+          meta_description,
+          featured_image_url,
           featured_image_caption,
           author_name,
           author_role,
           author_avatar,
           custom_author,
-          published_at, 
+          published_at,
           updated_at,
+          robots_index,
           slug,
           categories (slug)
         `;
 
-        let { data } = await supabase
+        let { data, error: artErr } = await supabase
           .from("articles")
           .select(ARTICLE_FIELDS)
           .eq("slug", cleanSlug)
           .eq("status", "published")
           .maybeSingle();
 
-        if (!data && rawSlugParam && rawSlugParam !== cleanSlug) {
-          const { data: rawData } = await supabase
+        if (artErr) {
+          dbErrorOccurred = true;
+        }
+
+        if (!data && !artErr && rawSlugParam && rawSlugParam !== cleanSlug) {
+          const { data: rawData, error: rawErr } = await supabase
             .from("articles")
             .select(ARTICLE_FIELDS)
             .eq("slug", rawSlugParam)
             .eq("status", "published")
             .maybeSingle();
-          if (rawData) data = rawData;
+          if (rawErr) {
+            dbErrorOccurred = true;
+          } else if (rawData) {
+            data = rawData;
+          }
         }
 
-        if (data) {
+        if (data && isValidPublishedArticle(data)) {
           const rawCat = data.categories;
-          const resolvedCat = (Array.isArray(rawCat) ? rawCat[0]?.slug : rawCat?.slug) || cleanCategory;
+          const resolvedCat = normalizeCategorySlug((Array.isArray(rawCat) ? rawCat[0]?.slug : rawCat?.slug) || cleanCategory);
 
           let bodyParagraphs = [];
           if (typeof data.content === "string" && data.content.trim()) {
             bodyParagraphs = data.content.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
           }
           if (bodyParagraphs.length === 0) {
-            bodyParagraphs = [data.meta_description || data.excerpt || data.dek_hi || data.title].filter(Boolean);
+            bodyParagraphs = [data.meta_description || data.dek_hi || data.excerpt || data.title].filter(Boolean);
           }
 
           const authorName = data.custom_author?.name || data.author_name || "NP News Metro Bureau";
           mediaItem = {
             title: data.seo_title || data.title_hi || data.title,
+            title_hi: data.title_hi || null,
             dek: data.meta_description || data.dek_hi || data.excerpt || data.title,
             category: resolvedCat || "india",
             image: data.featured_image_url,
@@ -1780,63 +2053,32 @@ export default async function handler(req, res) {
             slug: data.slug || cleanSlug,
             publishedAt: data.published_at || new Date().toISOString(),
             modifiedAt: data.updated_at || data.published_at || new Date().toISOString(),
+            robotsIndex: data.robots_index !== false,
             author: authorName,
             authorRole: data.custom_author?.role || data.author_role || "Staff Journalist",
             paragraphs: bodyParagraphs,
             type: "article"
           };
         }
-      } catch (e) {}
-
-      if (!mediaItem) {
-        const mockArticle = FALLBACK_ARTICLES.find(p => p.slug === cleanSlug);
-        if (mockArticle) {
-          mediaItem = {
-            title: mockArticle.title,
-            dek: mockArticle.caption || mockArticle.title,
-            category: mockArticle.category,
-            image: mockArticle.featuredImage,
-            caption: mockArticle.caption || mockArticle.title,
-            slug: cleanSlug,
-            publishedAt: mockArticle.publishedAt || new Date().toISOString(),
-            modifiedAt: mockArticle.publishedAt || new Date().toISOString(),
-            author: "NP News Metro Bureau",
-            authorRole: "Editorial Desk",
-            paragraphs: [mockArticle.caption || mockArticle.title],
-            type: "article"
-          };
-        }
-      }
-
-      if (!mediaItem && FALLBACK_SLUGS[cleanSlug]) {
-        const f = FALLBACK_SLUGS[cleanSlug];
-        mediaItem = {
-          title: f.title,
-          dek: f.dek,
-          category: f.category,
-          image: f.image,
-          caption: f.title,
-          slug: cleanSlug,
-          publishedAt: f.publishedAt || new Date().toISOString(),
-          modifiedAt: f.publishedAt || new Date().toISOString(),
-          author: f.author || "NP News Metro Bureau",
-          authorRole: "Editorial Desk",
-          paragraphs: f.paragraphs || [f.dek],
-          type: "article"
-        };
+      } catch {
+        dbErrorOccurred = true;
       }
     }
 
     if (!mediaItem) {
-      return sendResponse(res, 404, "text/html; charset=utf-8", `<!DOCTYPE html>
-<html lang="hi">
-<head><meta charset="UTF-8"><title>404 - पृष्ठ नहीं मिला | NP News Metro</title></head>
-<body style="font-family: sans-serif; text-align: center; padding: 60px 20px;">
-  <h1 style="color: #990000;">404 — सामग्री नहीं मिली</h1>
-  <p>यह पृष्ठ या समाचार लेख उपलब्ध नहीं है।</p>
-  <p><a href="${SITE_ORIGIN}/" style="color: #990000; font-weight: bold;">मुख्य पृष्ठ पर वापस जाएं &rarr;</a></p>
-</body>
-</html>`);
+      if (dbErrorOccurred) {
+        return sendResponse(res, 503, "text/html; charset=utf-8", renderServiceUnavailableHtml(), true);
+      }
+      return sendResponse(
+        res,
+        404,
+        "text/html; charset=utf-8",
+        renderNotFoundHtml(
+          "404 - पृष्ठ नहीं मिला | NP News Metro",
+          "404 — सामग्री नहीं मिली",
+          "यह पृष्ठ या समाचार लेख उपलब्ध नहीं है।"
+        )
+      );
     }
 
     const title = mediaItem.title;
@@ -1853,6 +2095,10 @@ export default async function handler(req, res) {
     const authorName = mediaItem.author || "NP News Metro Desk";
     const authorRole = mediaItem.authorRole || "Editorial";
     const paragraphs = mediaItem.paragraphs && mediaItem.paragraphs.length > 0 ? mediaItem.paragraphs : [description];
+    const robotsMeta = mediaItem.robotsIndex === false
+      ? "noindex, nofollow"
+      : "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1";
+    const googleNewsMeta = mediaItem.robotsIndex === false ? "noindex, nofollow" : "index, follow";
 
     let relatedArticles = [];
     try {
@@ -1860,15 +2106,7 @@ export default async function handler(req, res) {
       if (pool && pool.length > 0) {
         relatedArticles = pool.filter(a => a.slug !== slug).slice(0, 6);
       }
-    } catch (e) {}
-
-    if (relatedArticles.length === 0) {
-      relatedArticles = FALLBACK_ARTICLES.filter(a => a.slug !== slug).slice(0, 6).map(a => ({
-        title: a.title,
-        slug: a.slug,
-        categories: { slug: a.category, name: CATEGORY_NAMES[a.category] || a.category.toUpperCase() }
-      }));
-    }
+    } catch {}
 
     const authorSlug = resolveAuthorSlugFromName(authorName);
     const categoryName = CATEGORY_NAMES[category] || category.toUpperCase();
@@ -1885,7 +2123,7 @@ export default async function handler(req, res) {
     const articleBodyHtml = `
       <div class="breadcrumbs">
         <a href="${SITE_ORIGIN}/">Home</a> &rsaquo; 
-        <a href="${SITE_ORIGIN}/category/${category}">${escapeHtml(categoryName)}</a> &rsaquo; 
+        <a href="${SITE_ORIGIN}/${isVideo ? "videos" : `category/${category}`}">${escapeHtml(categoryName)}</a> &rsaquo; 
         <span>Report</span>
       </div>
 
@@ -1894,19 +2132,18 @@ export default async function handler(req, res) {
         <p class="dek" style="font-size: 18px; color: #475569; line-height: 1.6; border-left: 4px solid var(--primary); padding-left: 16px; margin-bottom: 20px;">${escapeHtml(description)}</p>
         
         <div class="byline" style="font-size: 13px; color: var(--ink-muted); margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border);">
-          <strong>By <a href="${SITE_ORIGIN}/author/${authorSlug}" style="color: var(--primary); text-decoration: none;">${escapeHtml(authorName)}</a></strong> &bull; ${escapeHtml(authorRole)} &bull; 
-          <time datetime="${publishedIso}" class="published-time">Published: ${new Date(publishedIso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</time>
-          ${modifiedIso && modifiedIso !== publishedIso ? ` &bull; <time datetime="${modifiedIso}">Updated: ${new Date(modifiedIso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</time>` : ""}
+          <strong>By <a href="${SITE_ORIGIN}/author/${escapeHtml(authorSlug)}" style="color: var(--primary); text-decoration: none;">${escapeHtml(authorName)}</a></strong> &bull; ${escapeHtml(authorRole)} &bull; 
+          <time datetime="${escapeHtml(publishedIso)}" class="published-time">Published: ${new Date(publishedIso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</time>
+          ${modifiedIso && modifiedIso !== publishedIso ? ` &bull; <time datetime="${escapeHtml(modifiedIso)}">Updated: ${new Date(modifiedIso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</time>` : ""}
         </div>
 
         ${image ? `
           <div style="margin-bottom: 24px;">
-            <img src="${image}" alt="${escapeHtml(title)}" class="featured-img" style="width: 100%; max-height: 520px; object-fit: cover; border-radius: 4px;" />
+            <img src="${escapeHtml(image)}" alt="${escapeHtml(title)}" class="featured-img" style="width: 100%; max-height: 520px; object-fit: cover; border-radius: 4px;" />
             <div class="caption" style="font-size: 12px; color: var(--ink-muted); font-style: italic; margin-top: 6px;">${escapeHtml(mediaItem.caption || title)} &bull; Credit: NP News Metro Photo Desk</div>
           </div>
         ` : ""}
 
-        <!-- AEO & GEO Direct Answer: Key Highlights Box for Featured Snippets & AI Overviews -->
         ${keyHighlights.length > 0 ? `
           <div class="key-takeaways" style="background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid var(--primary); padding: 18px 22px; border-radius: 4px; margin: 24px 0 28px 0;">
             <strong style="font-size: 13px; text-transform: uppercase; color: var(--primary); letter-spacing: 0.5px; display: block; margin-bottom: 8px;">
@@ -1922,33 +2159,34 @@ export default async function handler(req, res) {
           ${paragraphs.map(p => `<p style="margin-bottom: 20px;">${escapeHtml(p)}</p>`).join("\n        ")}
         </div>
 
-        <!-- E-E-A-T Editorial Verification & Fact-Check Trust Badge -->
         <div class="editorial-trust-badge" style="margin-top: 32px; padding: 16px 20px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 4px; font-size: 13px; color: #166534; line-height: 1.6;">
           <strong>✓ संपादकीय सत्यनिष्ठा एवं तथ्य सत्यापन (Editorial Verification):</strong> यह रिपोर्ट NP News Metro के निष्पक्ष संपादकीय मानकों और प्रेस काउंसिल ऑफ इंडिया (Press Council of India) की पत्रकारिता आचार संहिता के तहत प्राथमिक स्रोतों एवं ऑन-ग्राउंड संवाददाताओं द्वारा सत्यापित की गई है।
         </div>
 
         <div style="margin: 36px 0 20px 0; text-align: center;">
-          <a href="${SITE_ORIGIN}/${category}/${slug}" style="display: inline-block; background-color: var(--primary); color: #ffffff; padding: 12px 24px; font-size: 15px; font-weight: bold; text-decoration: none; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">ताज़ा ख़बरें और पूरा डिजिटल संस्करण पढ़ें &rarr;</a>
+          <a href="${canonicalUrl}" style="display: inline-block; background-color: var(--primary); color: #ffffff; padding: 12px 24px; font-size: 15px; font-weight: bold; text-decoration: none; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">ताज़ा ख़बरें और पूरा डिजिटल संस्करण पढ़ें &rarr;</a>
         </div>
 
-        <div class="related-stories" style="margin-top: 40px; padding-top: 24px; border-top: 2px solid var(--border);">
-          <h2 style="font-family: Georgia, serif; font-size: 20px; color: var(--primary); margin-bottom: 16px;">
-            संबंधित और प्रमुख समाचार (Related &amp; Top Stories)
-          </h2>
-          <div class="stories-grid">
-            ${relatedArticles.map(rel => {
-              const relCat = rel.categories?.slug || category || "india";
-              const relTitle = rel.title_hi || rel.title;
-              return `
-                <article class="story-card">
-                  <span class="meta" style="color: var(--primary);">${escapeHtml(CATEGORY_NAMES[relCat] || relCat.toUpperCase())}</span>
-                  <h3><a href="${SITE_ORIGIN}/${relCat}/${escapeHtml(rel.slug)}">${escapeHtml(relTitle)}</a></h3>
-                  <div class="meta"><a href="${SITE_ORIGIN}/${relCat}/${escapeHtml(rel.slug)}" style="color: var(--primary); text-decoration: none;">पूरा समाचार पढ़ें &rarr;</a></div>
-                </article>
-              `;
-            }).join("\n")}
+        ${relatedArticles.length > 0 ? `
+          <div class="related-stories" style="margin-top: 40px; padding-top: 24px; border-top: 2px solid var(--border);">
+            <h2 style="font-family: Georgia, serif; font-size: 20px; color: var(--primary); margin-bottom: 16px;">
+              संबंधित और प्रमुख समाचार (Related &amp; Top Stories)
+            </h2>
+            <div class="stories-grid">
+              ${relatedArticles.map(rel => {
+                const relCat = normalizeCategorySlug(rel.categories?.slug || category || "india");
+                const relTitle = rel.title_hi || rel.title;
+                return `
+                  <article class="story-card">
+                    <span class="meta" style="color: var(--primary);">${escapeHtml(CATEGORY_NAMES[relCat] || relCat.toUpperCase())}</span>
+                    <h3><a href="${SITE_ORIGIN}/${relCat}/${escapeHtml(rel.slug)}">${escapeHtml(relTitle)}</a></h3>
+                    <div class="meta"><a href="${SITE_ORIGIN}/${relCat}/${escapeHtml(rel.slug)}" style="color: var(--primary); text-decoration: none;">पूरा समाचार पढ़ें &rarr;</a></div>
+                  </article>
+                `;
+              }).join("\n")}
+            </div>
           </div>
-        </div>
+        ` : ""}
       </article>
     `;
 
@@ -1957,18 +2195,7 @@ export default async function handler(req, res) {
     const structuredData = isVideo ? {
       "@context": "https://schema.org",
       "@graph": [
-        {
-          "@type": "NewsMediaOrganization",
-          "@id": `${SITE_ORIGIN}/#organization`,
-          "name": "NP News Metro",
-          "url": SITE_ORIGIN,
-          "logo": { "@type": "ImageObject", "url": `${SITE_ORIGIN}/logo.png`, "width": 600, "height": 120 },
-          "publishingPrinciples": `${SITE_ORIGIN}/ethics`,
-          "correctionsPolicy": `${SITE_ORIGIN}/corrections`,
-          "ethicsPolicy": `${SITE_ORIGIN}/ethics`,
-          "masthead": `${SITE_ORIGIN}/editorial-team`,
-          "sameAs": ["https://twitter.com/NPNewsMetro", "https://www.youtube.com/@NPNewsMetro"]
-        },
+        getOrganizationJsonLd(),
         {
           "@type": "WebSite",
           "@id": `${SITE_ORIGIN}/#website`,
@@ -1992,7 +2219,10 @@ export default async function handler(req, res) {
           "description": description,
           "thumbnailUrl": [image],
           "uploadDate": publishedIso,
-          "embedUrl": mediaItem.videoUrl || canonicalUrl,
+          "contentUrl": mediaItem.videoUrl || canonicalUrl,
+          "embedUrl": mediaItem.videoUrl?.includes("watch?v=")
+            ? mediaItem.videoUrl.replace("watch?v=", "embed/")
+            : (mediaItem.videoUrl || canonicalUrl),
           "publisher": { "@id": `${SITE_ORIGIN}/#organization` },
           "inLanguage": langCode
         }
@@ -2000,33 +2230,7 @@ export default async function handler(req, res) {
     } : {
       "@context": "https://schema.org",
       "@graph": [
-        {
-          "@type": "NewsMediaOrganization",
-          "@id": `${SITE_ORIGIN}/#organization`,
-          "name": "NP News Metro",
-          "url": SITE_ORIGIN,
-          "logo": {
-            "@type": "ImageObject",
-            "url": `${SITE_ORIGIN}/logo.png`,
-            "width": 600,
-            "height": 120
-          },
-          "publishingPrinciples": `${SITE_ORIGIN}/ethics`,
-          "correctionsPolicy": `${SITE_ORIGIN}/corrections`,
-          "ethicsPolicy": `${SITE_ORIGIN}/ethics`,
-          "masthead": `${SITE_ORIGIN}/editorial-team`,
-          "diversityPolicy": `${SITE_ORIGIN}/about`,
-          "address": {
-            "@type": "PostalAddress",
-            "addressLocality": "New Delhi",
-            "addressRegion": "Delhi",
-            "addressCountry": "IN"
-          },
-          "sameAs": [
-            "https://twitter.com/NPNewsMetro",
-            "https://www.youtube.com/@NPNewsMetro"
-          ]
-        },
+        getOrganizationJsonLd(),
         {
           "@type": "WebSite",
           "@id": `${SITE_ORIGIN}/#website`,
@@ -2097,14 +2301,18 @@ export default async function handler(req, res) {
       shareUrl,
       ogType: mediaItem.type || "article",
       ogImage: image,
+      robotsMeta,
+      googleNewsMeta,
       jsonLd: structuredData,
       bodyHtml: articleBodyHtml
     });
 
-    setShareCache(articleCacheKey, articleHtml);
-    return sendResponse(res, 200, "text/html; charset=utf-8", articleHtml);
+    if (!bypassCache) {
+      setShareCache(articleCacheKey, articleHtml);
+    }
+    return sendResponse(res, 200, "text/html; charset=utf-8", articleHtml, bypassCache);
   } catch (err) {
     console.error("Crawler share pre-renderer error:", err);
-    return sendResponse(res, 500, "text/html; charset=utf-8", `<!DOCTYPE html><html><body><h1>Internal Server Error</h1></body></html>`);
+    return sendResponse(res, 500, "text/html; charset=utf-8", `<!DOCTYPE html><html><head><meta name="robots" content="noindex, nofollow" /></head><body><h1>Internal Server Error</h1></body></html>`);
   }
 }

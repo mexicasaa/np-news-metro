@@ -2,6 +2,7 @@
 import './_suppressWarnings.js';
 import {
   fetchLiveArticles,
+  fetchLiveVideos,
   buildSitemapIndexXml,
   buildMainSitemapXml,
   buildNewsSitemapXml,
@@ -12,6 +13,7 @@ import {
   sendXmlResponse,
   sendTextResponse,
   DEFAULT_CATEGORIES,
+  HUB_PAGES,
   BASE_URL
 } from './_sitemapHelper.js';
 
@@ -43,11 +45,19 @@ export default async function handler(req, res) {
     return sendXmlResponse(res, cachedXml.xml);
   }
 
-  // 2. Video Sitemap (Doesn't require article list)
+  // 2. Video Sitemap (Queries live Supabase videos)
   if (type === 'video') {
-    const xml = buildVideoSitemapXml();
-    xmlWarmCache.set(type, { xml, timestamp: Date.now() });
-    return sendXmlResponse(res, xml);
+    try {
+      const videos = await fetchLiveVideos();
+      const xml = buildVideoSitemapXml(videos);
+      if (videos.length > 0) {
+        xmlWarmCache.set(type, { xml, timestamp: Date.now() });
+      }
+      return sendXmlResponse(res, xml);
+    } catch (err) {
+      console.error('Error generating video sitemap:', err);
+      return res.status(500).send('Internal Server Error generating video sitemap: ' + (err?.message || err));
+    }
   }
 
   // 3. Sitemap Index
@@ -65,8 +75,9 @@ export default async function handler(req, res) {
     try {
       const articles = await fetchLiveArticles();
       const recentUrls = articles.slice(0, 50).map(a => `${BASE_URL}/${a.category || 'india'}/${a.slug}`);
+      const hubUrls = HUB_PAGES.map(h => `${BASE_URL}/${h}`);
       const categoryUrls = DEFAULT_CATEGORIES.map(c => `${BASE_URL}/category/${c}`);
-      const urlList = [BASE_URL, ...categoryUrls, ...recentUrls];
+      const urlList = [BASE_URL, ...hubUrls, ...categoryUrls, ...recentUrls];
 
       const payload = {
         host: 'www.npnewsmetro.com',
@@ -93,18 +104,23 @@ export default async function handler(req, res) {
 
   // 5. Article-based Sitemaps & Feeds
   try {
-    const articles = await fetchLiveArticles();
     let xml = '';
-
     if (type === 'news') {
+      const articles = await fetchLiveArticles();
       xml = buildNewsSitemapXml(articles);
     } else if (type === 'image') {
+      const articles = await fetchLiveArticles();
       xml = buildImageSitemapXml(articles);
     } else if (type === 'rss') {
+      const articles = await fetchLiveArticles();
       xml = buildRssXml(articles);
     } else {
-      // Default: Main sitemap
-      xml = buildMainSitemapXml(articles);
+      // Default: Main sitemap (articles + videos + categories + hubs + static)
+      const [articles, videos] = await Promise.all([
+        fetchLiveArticles(),
+        fetchLiveVideos()
+      ]);
+      xml = buildMainSitemapXml(articles, videos);
     }
 
     xmlWarmCache.set(type, { xml, timestamp: Date.now() });

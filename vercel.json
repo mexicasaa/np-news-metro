@@ -200,7 +200,7 @@
       "destination": "/api/share?category=videos&slug=:slug"
     },
     {
-      "source": "/:category/:slug",
+      "source": "/:category((?!api$|assets$|uploads$)[^/.]+)/:slug([^/.]+)",
       "has": [
         {
           "type": "header",
@@ -211,7 +211,7 @@
       "destination": "/api/share?category=:category&slug=:slug"
     },
     {
-      "source": "/:category/:slug/",
+      "source": "/:category((?!api$|assets$|uploads$)[^/.]+)/:slug([^/.]+)/",
       "has": [
         {
           "type": "header",
@@ -222,7 +222,7 @@
       "destination": "/api/share?category=:category&slug=:slug"
     },
     {
-      "source": "/:slug",
+      "source": "/:slug((?!api$|assets$|uploads$)[^/.]+)",
       "has": [
         {
           "type": "header",
@@ -233,7 +233,7 @@
       "destination": "/api/share?slug=:slug"
     },
     {
-      "source": "/:slug/",
+      "source": "/:slug((?!api$|assets$|uploads$)[^/.]+)/",
       "has": [
         {
           "type": "header",
@@ -249,6 +249,19 @@
     }
   ],
   "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
+      ]
+    },
     {
       "source": "/(.*)",
       "has": [

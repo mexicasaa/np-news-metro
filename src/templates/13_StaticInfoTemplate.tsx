@@ -1,13 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
-  ShieldCheck, Award, Mail, Phone, MapPin, Send, CheckCircle2, 
-  FileText, Users, DollarSign, AlertCircle, Sparkles, Building, Globe, 
-  ExternalLink, Rss, Scale, Lock, BookOpen, AlertTriangle, HelpCircle, 
-  CheckCircle, ChevronRight, Copy, Check, ArrowRight, Share2, Feather, Newspaper, BadgeCheck,
-  Search, Filter, Compass, Radio, MessageSquare, Flame, CheckCheck
+  ShieldCheck, Award, Mail, Phone, Send, CheckCircle2, 
+  FileText, Users, DollarSign, AlertCircle, Building, Globe, 
+  ExternalLink, Rss, Scale, Lock, AlertTriangle, 
+  CheckCircle, ChevronRight, Copy, Check, ArrowRight, Newspaper,
+  Search, Printer, SlidersHorizontal, Loader2
 } from 'lucide-react';
-import { mockAuthors } from '../data/mockWpData';
-import { AuthorCard } from '../components/cards/AuthorCard';
+import { WpPost } from '../types/wordpress';
+import { mockCategories, getLocalizedPost } from '../data/mockWpData';
+import { getStoredPosts, isPostPublished } from '../utils/newsStorage';
+import { getPublishedArticles } from '../services/articleService';
+import { getFormattedTodayDate } from '../i18n/translations';
+import { getOptimizedImageUrl, handleImageError } from '../utils/imageFallback';
+import { openCookieSettingsModal } from '../components/common/CookieConsentBanner';
 import { Breadcrumbs } from '../components/layout/Breadcrumbs';
 import { useLanguage } from '../context/LanguageContext';
 import { getAuthorAvatarUrl, handleAvatarError } from '../utils/imageFallback';
@@ -28,35 +33,97 @@ export type StaticPageType =
 
 interface StaticInfoTemplateProps {
   initialPage?: StaticPageType;
+  posts?: WpPost[];
   onNavigateHome: () => void;
   onSelectAuthor: (authorId: string) => void;
   onNavigateCategory?: (category: string) => void;
+  onSelectPost?: (post: WpPost) => void;
 }
+
+const CANONICAL_EMAIL = 'editorial@npnewsmetro.in';
+const CANONICAL_ENTITY = 'NP News Metro Media Network Pvt. Ltd.';
+const GRIEVANCE_OFFICER = 'Mr. Anuj Sharma';
 
 export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
   initialPage = 'about',
+  posts: externalPosts,
   onNavigateHome,
   onSelectAuthor,
   onNavigateCategory,
+  onSelectPost,
 }) => {
   const [currentPage, setCurrentPage] = useState<StaticPageType>(initialPage);
   const [formSubmitted, setFormSubmitted] = useState(false);
+  const [isSubmittingContact, setIsSubmittingContact] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [contactName, setContactName] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactDesk, setContactDesk] = useState('Editorial News Desk / Story Idea');
+  const [contactSubject, setContactSubject] = useState('');
+  const [contactMessage, setContactMessage] = useState('');
+  const [contactWebsite, setContactWebsite] = useState('');
+
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const [activeDept, setActiveDept] = useState<string>('all');
   const [teamSearchQuery, setTeamSearchQuery] = useState<string>('');
-  const { t, isHindi } = useLanguage();
+  const [epaperFetchedPosts, setEpaperFetchedPosts] = useState<WpPost[]>([]);
+  const [isLoadingEpaper, setIsLoadingEpaper] = useState<boolean>(false);
+  const { isHindi, language } = useLanguage();
 
   useEffect(() => {
     setCurrentPage(initialPage);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [initialPage]);
 
+  const cachedEpaperPosts = useMemo(() => {
+    const src = externalPosts && externalPosts.length > 0 ? externalPosts : getStoredPosts();
+    return src
+      .filter(isPostPublished)
+      .sort((a, b) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime());
+  }, [externalPosts]);
+
+  useEffect(() => {
+    if (currentPage !== 'epaper' || cachedEpaperPosts.length > 0) return;
+    let isMounted = true;
+    setIsLoadingEpaper(true);
+    getPublishedArticles(true)
+      .then((res) => {
+        if (isMounted && Array.isArray(res)) {
+          setEpaperFetchedPosts(
+            res
+              .filter(isPostPublished)
+              .sort((a, b) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime())
+          );
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (isMounted) setIsLoadingEpaper(false);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [currentPage, cachedEpaperPosts.length]);
+
+  const epaperPosts = cachedEpaperPosts.length > 0 ? cachedEpaperPosts : epaperFetchedPosts;
+
   const handleCopy = (text: string) => {
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(text);
+      navigator.clipboard.writeText(text).catch(() => {});
       setCopiedEmail(text);
       setTimeout(() => setCopiedEmail(null), 2000);
     }
+  };
+
+  const navigateStaticTab = (pageId: StaticPageType) => {
+    setCurrentPage(pageId);
+    setFormSubmitted(false);
+    setContactError(null);
+    if (typeof window !== 'undefined') {
+      window.history.pushState({ view: 'public', static: pageId }, '', `/${pageId}`);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const menuItems = [
@@ -64,6 +131,7 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
     { id: 'editorial-team', label: isHindi ? 'संपादकीय बोर्ड एवं नेतृत्व' : 'Editorial Board & Leadership', icon: Users },
     { id: 'ethics', label: isHindi ? 'आचार संहिता एवं मानक' : 'Code of Ethics & Standards', icon: ShieldCheck },
     { id: 'corrections', label: isHindi ? 'सुधार एवं निवारण नीति' : 'Corrections & Grievance', icon: AlertCircle },
+    { id: 'epaper', label: isHindi ? 'ई-पेपर (डिजिटल संस्करण)' : 'Daily Digital e-Paper', icon: Newspaper },
     { id: 'contact', label: isHindi ? 'न्यूज़रूम संपर्क एवं सुझाव' : 'Contact Us & Tip-Offs', icon: Mail },
     { id: 'advertise', label: isHindi ? 'विज्ञापन एवं साझेदारी' : 'Advertise with Us', icon: DollarSign },
     { id: 'privacy', label: isHindi ? 'गोपनीयता नीति' : 'Privacy Policy', icon: Lock },
@@ -73,9 +141,76 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
     { id: 'sitemap', label: isHindi ? 'साइट डायरेक्टरी एवं साइटमैप' : 'Sitemap Directory', icon: Globe },
   ];
 
-  const handleFormSubmit = (e: React.FormEvent) => {
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setFormSubmitted(true);
+    setContactError(null);
+
+    const trimmedName = contactName.trim();
+    const trimmedEmail = contactEmail.trim();
+    const trimmedSubject = contactSubject.trim();
+    const trimmedMessage = contactMessage.trim();
+
+    if (trimmedName.length < 2) {
+      setContactError(isHindi ? 'कृपया अपना पूरा नाम दर्ज करें (कम से कम 2 अक्षर)।' : 'Please enter your full name (at least 2 characters).');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setContactError(isHindi ? 'कृपया एक मान्य ईमेल पता दर्ज करें।' : 'Please enter a valid email address.');
+      return;
+    }
+    if (trimmedSubject.length < 3) {
+      setContactError(isHindi ? 'कृपया संदेश का विषय दर्ज करें।' : 'Please provide a brief subject (at least 3 characters).');
+      return;
+    }
+    if (trimmedMessage.length < 10) {
+      setContactError(isHindi ? 'कृपया कम से कम 10 अक्षरों का विस्तृत संदेश लिखें।' : 'Please write a message of at least 10 characters.');
+      return;
+    }
+
+    setIsSubmittingContact(true);
+    try {
+      const response = await fetch('/api/engagement?action=contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'contact',
+          name: trimmedName,
+          email: trimmedEmail,
+          phone: contactPhone.trim(),
+          desk: contactDesk,
+          subject: trimmedSubject,
+          message: trimmedMessage,
+          website: contactWebsite,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.error || data?.ok === false) {
+        throw new Error(
+          data?.error ||
+            (isHindi
+              ? `संदेश प्रेषित नहीं हो सका (HTTP ${response.status})।`
+              : `Unable to submit inquiry right now (HTTP ${response.status}).`)
+        );
+      }
+
+      setFormSubmitted(true);
+      setContactName('');
+      setContactEmail('');
+      setContactPhone('');
+      setContactSubject('');
+      setContactMessage('');
+      setContactWebsite('');
+    } catch (err: any) {
+      setContactError(
+        err?.message ||
+          (isHindi
+            ? 'नेटवर्क त्रुटि के कारण संदेश नहीं भेजा जा सका। कृपया नीचे दिए गए आधिकारिक ईमेल पर संपर्क करें।'
+            : 'We could not transmit your message over the network. Please use our direct editorial email below.')
+      );
+    } finally {
+      setIsSubmittingContact(false);
+    }
   };
 
   
@@ -300,18 +435,19 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
 
                     <div className="flex items-center gap-2">
                       <a
-                        href="mailto:umang.pandey@npnewsmetro.com"
+                        href={`mailto:${CANONICAL_EMAIL}`}
                         className="w-10 h-10 rounded-full bg-white hover:bg-red-50 hover:text-red-700 flex items-center justify-center text-slate-600 transition-all shadow-xs hover:shadow-sm cursor-pointer border border-slate-100"
                         title="Send Email"
                       >
                         <Mail className="w-4 h-4" />
                       </a>
                       <button
-                        onClick={() => handleCopy('umang.pandey@npnewsmetro.com')}
+                        type="button"
+                        onClick={() => handleCopy(CANONICAL_EMAIL)}
                         className="w-10 h-10 rounded-full bg-white hover:bg-slate-100 flex items-center justify-center text-slate-600 transition-all shadow-xs hover:shadow-sm cursor-pointer border border-slate-100"
                         title="Copy Email"
                       >
-                        {copiedEmail === 'umang.pandey@npnewsmetro.com' ? (
+                        {copiedEmail === CANONICAL_EMAIL ? (
                           <Check className="w-4 h-4 text-emerald-600" />
                         ) : (
                           <Copy className="w-4 h-4" />
@@ -464,16 +600,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </div>
 
                   <div className="p-3 pt-2 border-t border-slate-100 mt-1 flex items-center justify-between text-xs">
-                    <button
-                      onClick={() => handleCopy('dc.arya@npnewsmetro.com')}
+                    <a
+                      href={`mailto:${CANONICAL_EMAIL}`}
                       className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer text-[11px]"
                     >
-                      {copiedEmail === 'dc.arya@npnewsmetro.com' ? (
-                        <span className="text-emerald-600 font-bold">Copied</span>
-                      ) : (
-                        <span>Copy Email</span>
-                      )}
-                    </button>
+                      <span>{CANONICAL_EMAIL}</span>
+                    </a>
                     <button
                       onClick={() => onSelectAuthor('author-diwan-chand-arya')}
                       className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer text-[11px]"
@@ -529,16 +661,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </div>
 
                   <div className="p-3 pt-2 border-t border-slate-100 mt-1 flex items-center justify-between text-xs">
-                    <button
-                      onClick={() => handleCopy('rk.agarwal@npnewsmetro.com')}
+                    <a
+                      href={`mailto:${CANONICAL_EMAIL}`}
                       className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer text-[11px]"
                     >
-                      {copiedEmail === 'rk.agarwal@npnewsmetro.com' ? (
-                        <span className="text-emerald-600 font-bold">Copied</span>
-                      ) : (
-                        <span>Copy Email</span>
-                      )}
-                    </button>
+                      <span>{CANONICAL_EMAIL}</span>
+                    </a>
                     <button
                       onClick={() => onSelectAuthor('author-raj-kumar-agarwal')}
                       className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer text-[11px]"
@@ -594,16 +722,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </div>
 
                   <div className="p-3 pt-2 border-t border-slate-100 mt-1 flex items-center justify-between text-xs">
-                    <button
-                      onClick={() => handleCopy('krishnanand.shastri@npnewsmetro.com')}
+                    <a
+                      href={`mailto:${CANONICAL_EMAIL}`}
                       className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer text-[11px]"
                     >
-                      {copiedEmail === 'krishnanand.shastri@npnewsmetro.com' ? (
-                        <span className="text-emerald-600 font-bold">Copied</span>
-                      ) : (
-                        <span>Copy Email</span>
-                      )}
-                    </button>
+                      <span>{CANONICAL_EMAIL}</span>
+                    </a>
                     <button
                       onClick={() => onSelectAuthor('author-krishna-nand-shastri')}
                       className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer text-[11px]"
@@ -659,16 +783,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </div>
 
                   <div className="p-3 pt-2 border-t border-slate-100 mt-1 flex items-center justify-between text-xs">
-                    <button
-                      onClick={() => handleCopy('bholeshwar.upmanyu@npnewsmetro.com')}
+                    <a
+                      href={`mailto:${CANONICAL_EMAIL}`}
                       className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer text-[11px]"
                     >
-                      {copiedEmail === 'bholeshwar.upmanyu@npnewsmetro.com' ? (
-                        <span className="text-emerald-600 font-bold">Copied</span>
-                      ) : (
-                        <span>Copy Email</span>
-                      )}
-                    </button>
+                      <span>{CANONICAL_EMAIL}</span>
+                    </a>
                     <button
                       onClick={() => onSelectAuthor('author-bholeshwar-upmanyu')}
                       className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer text-[11px]"
@@ -725,16 +845,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </div>
 
                   <div className="p-3 pt-2 border-t border-slate-100 mt-1 flex items-center justify-between text-xs">
-                    <button
-                      onClick={() => handleCopy('dr.neelima.pandey@npnewsmetro.com')}
+                    <a
+                      href={`mailto:${CANONICAL_EMAIL}`}
                       className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer text-[11px]"
                     >
-                      {copiedEmail === 'dr.neelima.pandey@npnewsmetro.com' ? (
-                        <span className="text-emerald-600 font-bold">Copied</span>
-                      ) : (
-                        <span>Copy Email</span>
-                      )}
-                    </button>
+                      <span>{CANONICAL_EMAIL}</span>
+                    </a>
                     <button
                       onClick={() => onSelectAuthor('author-dr-neelima-pandey')}
                       className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer text-[11px]"
@@ -810,16 +926,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     </div>
 
                     <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                      <button
-                        onClick={() => handleCopy('neeraj.pandey@npnewsmetro.com')}
+                      <a
+                        href={`mailto:${CANONICAL_EMAIL}`}
                         className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer"
                       >
-                        {copiedEmail === 'neeraj.pandey@npnewsmetro.com' ? (
-                          <span className="text-emerald-600 font-bold">Copied</span>
-                        ) : (
-                          <span>Copy Email</span>
-                        )}
-                      </button>
+                        <span>{CANONICAL_EMAIL}</span>
+                      </a>
                       <button
                         onClick={() => onSelectAuthor('author-neeraj-pandey')}
                         className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -873,16 +985,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     </div>
 
                     <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                      <button
-                        onClick={() => handleCopy('chetan.sharma@npnewsmetro.com')}
+                      <a
+                        href={`mailto:${CANONICAL_EMAIL}`}
                         className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer"
                       >
-                        {copiedEmail === 'chetan.sharma@npnewsmetro.com' ? (
-                          <span className="text-emerald-600 font-bold">Copied</span>
-                        ) : (
-                          <span>Copy Email</span>
-                        )}
-                      </button>
+                        <span>{CANONICAL_EMAIL}</span>
+                      </a>
                       <button
                         onClick={() => onSelectAuthor('author-chetan-sharma')}
                         className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -930,10 +1038,11 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => handleCopy('bhawana.pandey@npnewsmetro.com')}
+                      type="button"
+                      onClick={() => handleCopy(CANONICAL_EMAIL)}
                       className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-full transition-colors cursor-pointer"
                     >
-                      {copiedEmail === 'bhawana.pandey@npnewsmetro.com' ? 'Copied' : 'Copy Email'}
+                      {copiedEmail === CANONICAL_EMAIL ? 'Copied' : CANONICAL_EMAIL}
                     </button>
                     <button
                       onClick={() => onSelectAuthor('author-bhawana-pandey')}
@@ -1023,16 +1132,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </div>
 
                   <div className="p-4 pt-2 border-t border-slate-100 mt-2 flex items-center justify-between text-xs">
-                    <button
-                      onClick={() => handleCopy('purnima.mishra@npnewsmetro.com')}
+                    <a
+                      href={`mailto:${CANONICAL_EMAIL}`}
                       className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer"
                     >
-                      {copiedEmail === 'purnima.mishra@npnewsmetro.com' ? (
-                        <span className="text-emerald-600 font-bold">Copied</span>
-                      ) : (
-                        <span>Copy Email</span>
-                      )}
-                    </button>
+                      <span>{CANONICAL_EMAIL}</span>
+                    </a>
                     <button
                       onClick={() => onSelectAuthor('author-purnima-mishra')}
                       className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -1088,16 +1193,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </div>
 
                   <div className="p-4 pt-2 border-t border-slate-100 mt-2 flex items-center justify-between text-xs">
-                    <button
-                      onClick={() => handleCopy('cl.tripathi@npnewsmetro.com')}
+                    <a
+                      href={`mailto:${CANONICAL_EMAIL}`}
                       className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer"
                     >
-                      {copiedEmail === 'cl.tripathi@npnewsmetro.com' ? (
-                        <span className="text-emerald-600 font-bold">Copied</span>
-                      ) : (
-                        <span>Copy Email</span>
-                      )}
-                    </button>
+                      <span>{CANONICAL_EMAIL}</span>
+                    </a>
                     <button
                       onClick={() => onSelectAuthor('author-cl-tripathi')}
                       className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -1153,16 +1254,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </div>
 
                   <div className="p-4 pt-2 border-t border-slate-100 mt-2 flex items-center justify-between text-xs">
-                    <button
-                      onClick={() => handleCopy('laxmikant.mishra@npnewsmetro.com')}
+                    <a
+                      href={`mailto:${CANONICAL_EMAIL}`}
                       className="text-slate-500 hover:text-slate-900 font-semibold cursor-pointer"
                     >
-                      {copiedEmail === 'laxmikant.mishra@npnewsmetro.com' ? (
-                        <span className="text-emerald-600 font-bold">Copied</span>
-                      ) : (
-                        <span>Copy Email</span>
-                      )}
-                    </button>
+                      <span>{CANONICAL_EMAIL}</span>
+                    </a>
                     <button
                       onClick={() => onSelectAuthor('author-laxmi-kant-mishra')}
                       className="text-red-700 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -1214,14 +1311,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
             const Icon = item.icon;
             const isActive = currentPage === item.id;
             return (
-              <button
+              <a
                 key={item.id}
-                onClick={() => {
-                  setCurrentPage(item.id as StaticPageType);
-                  setFormSubmitted(false);
-                  if (typeof window !== 'undefined') {
-                    window.history.pushState({ view: 'public', static: item.id }, '', `/${item.id}`);
-                  }
+                href={`/${item.id}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateStaticTab(item.id as StaticPageType);
                 }}
                 className={`flex-shrink-0 px-3 py-1.5 rounded-sm text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                   isActive
@@ -1235,7 +1330,7 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-secondary-gold' : 'text-ink-muted'}`} />
                 )}
                 <span>{item.label}</span>
-              </button>
+              </a>
             );
           })}
         </div>
@@ -1277,14 +1372,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   const Icon = item.icon;
                   const isActive = currentPage === item.id;
                   return (
-                    <button
+                    <a
                       key={item.id}
-                      onClick={() => {
-                        setCurrentPage(item.id as StaticPageType);
-                        setFormSubmitted(false);
-                        if (typeof window !== 'undefined') {
-                          window.history.pushState({ view: 'public', static: item.id }, '', `/${item.id}`);
-                        }
+                      href={`/${item.id}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateStaticTab(item.id as StaticPageType);
                       }}
                       className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition-all duration-200 cursor-pointer ${
                         isActive
@@ -1301,7 +1394,7 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                         <span className="truncate">{item.label}</span>
                       </div>
                       {isActive && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0" />}
-                    </button>
+                    </a>
                   );
                 })}
               </div>
@@ -1312,20 +1405,19 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   {isHindi ? 'न्यूज़रूम व संपर्क' : 'Newsroom & Reach'}
                 </div>
                 {[
+                  { id: 'epaper', label: isHindi ? 'ई-पेपर (डिजिटल संस्करण)' : 'Daily Digital e-Paper', icon: Newspaper },
                   { id: 'contact', label: isHindi ? 'न्यूज़रूम संपर्क एवं सुझाव' : 'Contact Us & Tip-Offs', icon: Mail },
                   { id: 'advertise', label: isHindi ? 'विज्ञापन एवं साझेदारी' : 'Advertise with Us', icon: DollarSign },
                 ].map((item) => {
                   const Icon = item.icon;
                   const isActive = currentPage === item.id;
                   return (
-                    <button
+                    <a
                       key={item.id}
-                      onClick={() => {
-                        setCurrentPage(item.id as StaticPageType);
-                        setFormSubmitted(false);
-                        if (typeof window !== 'undefined') {
-                          window.history.pushState({ view: 'public', static: item.id }, '', `/${item.id}`);
-                        }
+                      href={`/${item.id}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateStaticTab(item.id as StaticPageType);
                       }}
                       className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition-all duration-200 cursor-pointer ${
                         isActive
@@ -1338,7 +1430,7 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                         <span className="truncate">{item.label}</span>
                       </div>
                       {isActive && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0" />}
-                    </button>
+                    </a>
                   );
                 })}
               </div>
@@ -1358,14 +1450,12 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   const Icon = item.icon;
                   const isActive = currentPage === item.id;
                   return (
-                    <button
+                    <a
                       key={item.id}
-                      onClick={() => {
-                        setCurrentPage(item.id as StaticPageType);
-                        setFormSubmitted(false);
-                        if (typeof window !== 'undefined') {
-                          window.history.pushState({ view: 'public', static: item.id }, '', `/${item.id}`);
-                        }
+                      href={`/${item.id}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateStaticTab(item.id as StaticPageType);
                       }}
                       className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between transition-all duration-200 cursor-pointer ${
                         isActive
@@ -1378,7 +1468,7 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                         <span className="truncate">{item.label}</span>
                       </div>
                       {isActive && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0" />}
-                    </button>
+                    </a>
                   );
                 })}
               </div>
@@ -1417,13 +1507,14 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between bg-white p-1.5 rounded-lg border border-slate-200/80 text-[10px] font-mono text-ink">
-                  <span className="truncate">grievance@npnewsmetro.com</span>
+                  <a href={`mailto:${CANONICAL_EMAIL}`} className="truncate hover:text-primary">{CANONICAL_EMAIL}</a>
                   <button 
-                    onClick={() => handleCopy('grievance@npnewsmetro.com')}
+                    type="button"
+                    onClick={() => handleCopy(CANONICAL_EMAIL)}
                     className="text-ink-muted hover:text-primary transition-colors cursor-pointer p-0.5 ml-1 flex-shrink-0"
                     title="Copy email"
                   >
-                    {copiedEmail === 'grievance@npnewsmetro.com' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                    {copiedEmail === CANONICAL_EMAIL ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
                   </button>
                 </div>
               </div>
@@ -1656,18 +1747,18 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     <div className="pt-1">
                       <div className="p-2.5 bg-white border border-border-subtle rounded flex items-center justify-between gap-2">
                         <a 
-                          href="mailto:umangpandey@npnewsmetro.com" 
+                          href={`mailto:${CANONICAL_EMAIL}`} 
                           className="text-xs font-semibold text-ink hover:text-primary transition-colors font-mono break-all"
                         >
-                          umangpandey@npnewsmetro.com
+                          {CANONICAL_EMAIL}
                         </a>
                         <button 
                           type="button"
-                          onClick={() => handleCopy('umangpandey@npnewsmetro.com')} 
+                          onClick={() => handleCopy(CANONICAL_EMAIL)} 
                           title={isHindi ? 'कॉपी करें' : 'Copy Email'}
                           className="p-1.5 text-ink-muted hover:text-primary cursor-pointer shrink-0"
                         >
-                          {copiedEmail === 'umangpandey@npnewsmetro.com' ? (
+                          {copiedEmail === CANONICAL_EMAIL ? (
                             <Check className="w-3.5 h-3.5 text-emerald-600" />
                           ) : (
                             <Copy className="w-3.5 h-3.5" />
@@ -1692,10 +1783,11 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                       </h4>
                       <p className="text-xs text-ink-secondary max-w-md mx-auto">
                         {isHindi
-                          ? 'धन्यवाद। आपका संदेश संबंधित डेस्क संपादक को भेज दिया गया है। गोपनीय साक्ष्यों की पुष्टि होने पर हमारी टीम आपसे संपर्क करेगी।'
-                          : 'Thank you for reaching out. Your communication has been dispatched to the relevant editorial desk.'}
+                          ? 'धन्यवाद। आपका संदेश संपादकीय डेस्क को प्राप्त हो गया है। आवश्यक सत्यापन के बाद हमारी टीम आपसे संपर्क करेगी।'
+                          : 'Thank you for reaching out. Your inquiry has been logged for our editorial desk.'}
                       </p>
                       <button 
+                        type="button"
                         onClick={() => setFormSubmitted(false)}
                         className="mt-2 px-4 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded cursor-pointer"
                       >
@@ -1704,6 +1796,38 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     </div>
                   ) : (
                     <form onSubmit={handleFormSubmit} className="space-y-4 text-xs">
+                      {contactError && (
+                        <div className="p-3 bg-rose-50 border border-rose-200 rounded text-rose-900 space-y-1">
+                          <div className="flex items-center gap-2 font-semibold">
+                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                            <span>{contactError}</span>
+                          </div>
+                          <p className="text-[11px] text-rose-800 pl-6">
+                            {isHindi ? 'आप सीधे इस ईमेल पर भी लिख सकते हैं: ' : 'You can also write directly to: '}
+                            <a
+                              href={`mailto:${CANONICAL_EMAIL}?subject=${encodeURIComponent(contactSubject || 'Newsroom Inquiry')}`}
+                              className="font-mono font-bold underline"
+                            >
+                              {CANONICAL_EMAIL}
+                            </a>
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Honeypot field for spam bots */}
+                      <div className="hidden" aria-hidden="true">
+                        <label htmlFor="contact-website">Website</label>
+                        <input
+                          id="contact-website"
+                          type="text"
+                          name="website"
+                          tabIndex={-1}
+                          autoComplete="off"
+                          value={contactWebsite}
+                          onChange={(e) => setContactWebsite(e.target.value)}
+                        />
+                      </div>
+
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <label className="block font-bold uppercase text-ink mb-1">
@@ -1712,6 +1836,9 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                           <input
                             type="text"
                             required
+                            maxLength={120}
+                            value={contactName}
+                            onChange={(e) => setContactName(e.target.value)}
                             placeholder={isHindi ? 'उदा. राकेश कुमार' : 'e.g. Rakesh Kumar'}
                             className="w-full p-2.5 bg-surface-container border border-border-subtle rounded text-xs text-ink focus:outline-hidden focus:border-primary"
                           />
@@ -1723,7 +1850,10 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                           <input
                             type="email"
                             required
-                            placeholder="rakesh@example.com"
+                            maxLength={160}
+                            value={contactEmail}
+                            onChange={(e) => setContactEmail(e.target.value)}
+                            placeholder="name@example.com"
                             className="w-full p-2.5 bg-surface-container border border-border-subtle rounded text-xs text-ink focus:outline-hidden focus:border-primary"
                           />
                         </div>
@@ -1736,6 +1866,9 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                           </label>
                           <input
                             type="tel"
+                            maxLength={30}
+                            value={contactPhone}
+                            onChange={(e) => setContactPhone(e.target.value)}
                             placeholder="+91 98765 43210"
                             className="w-full p-2.5 bg-surface-container border border-border-subtle rounded text-xs text-ink focus:outline-hidden focus:border-primary"
                           />
@@ -1746,14 +1879,16 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                           </label>
                           <select 
                             aria-label="Select Desk" 
+                            value={contactDesk}
+                            onChange={(e) => setContactDesk(e.target.value)}
                             className="w-full p-2.5 bg-surface-container border border-border-subtle rounded text-xs text-ink focus:outline-hidden focus:border-primary"
                           >
-                            <option>{isHindi ? 'गोपनीय व्हिसलब्लोअर सुझाव / दस्तावेज' : 'Confidential News Tip / Whistleblower'}</option>
-                            <option>{isHindi ? 'संपादकीय प्रश्न एवं समाचार कवरेज' : 'Editorial News Desk / Story Idea'}</option>
-                            <option>{isHindi ? 'तथ्य सुधार एवं संशोधन अनुरोध' : 'Correction / Fact-Check Request'}</option>
-                            <option>{isHindi ? 'संपादक के नाम पत्र (Letters to Editor)' : 'Letters to the Editor'}</option>
-                            <option>{isHindi ? 'विज्ञापन एवं ब्रांड साझेदारी' : 'Advertising & Sponsorships'}</option>
-                            <option>{isHindi ? 'कानूनी एवं शिकायत निवारण' : 'Legal & Grievance Redressal'}</option>
+                            <option value="Confidential News Tip / Whistleblower">{isHindi ? 'गोपनीय व्हिसलब्लोअर सुझाव / दस्तावेज' : 'Confidential News Tip / Whistleblower'}</option>
+                            <option value="Editorial News Desk / Story Idea">{isHindi ? 'संपादकीय प्रश्न एवं समाचार कवरेज' : 'Editorial News Desk / Story Idea'}</option>
+                            <option value="Correction / Fact-Check Request">{isHindi ? 'तथ्य सुधार एवं संशोधन अनुरोध' : 'Correction / Fact-Check Request'}</option>
+                            <option value="Letters to the Editor">{isHindi ? 'संपादक के नाम पत्र (Letters to Editor)' : 'Letters to the Editor'}</option>
+                            <option value="Advertising & Sponsorships">{isHindi ? 'विज्ञापन एवं ब्रांड साझेदारी' : 'Advertising & Sponsorships'}</option>
+                            <option value="Legal & Grievance Redressal">{isHindi ? 'कानूनी एवं शिकायत निवारण' : 'Legal & Grievance Redressal'}</option>
                           </select>
                         </div>
                       </div>
@@ -1765,6 +1900,9 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                         <input
                           type="text"
                           required
+                          maxLength={200}
+                          value={contactSubject}
+                          onChange={(e) => setContactSubject(e.target.value)}
                           placeholder={isHindi ? 'संदेश का संक्षिप्त शीर्षक...' : 'Brief summary of your query or tip...'}
                           className="w-full p-2.5 bg-surface-container border border-border-subtle rounded text-xs text-ink focus:outline-hidden focus:border-primary"
                         />
@@ -1777,18 +1915,31 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                         <textarea
                           rows={4}
                           required
+                          maxLength={4000}
+                          value={contactMessage}
+                          onChange={(e) => setContactMessage(e.target.value)}
                           placeholder={isHindi ? 'कृपया सत्यापन योग्य विवरण, संदर्भ या प्रश्न लिखें...' : 'Provide background context, document references, or your specific questions...'}
                           className="w-full p-2.5 bg-surface-container border border-border-subtle rounded text-xs text-ink focus:outline-hidden focus:border-primary leading-relaxed"
                         />
                       </div>
 
-                      <button
-                        type="submit"
-                        className="bg-primary hover:bg-primary-container text-white px-6 py-2.5 text-xs font-bold uppercase tracking-wider rounded transition-colors flex items-center gap-2 cursor-pointer shadow-xs"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>{isHindi ? 'न्यूज़रूम को प्रेषित करें' : 'Submit to Newsroom'}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <button
+                          type="submit"
+                          disabled={isSubmittingContact}
+                          className="bg-primary hover:bg-primary-container disabled:opacity-60 text-white px-6 py-2.5 text-xs font-bold uppercase tracking-wider rounded transition-colors flex items-center gap-2 cursor-pointer shadow-xs"
+                        >
+                          {isSubmittingContact ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                          <span>{isSubmittingContact ? (isHindi ? 'भेजा जा रहा है...' : 'Submitting...') : (isHindi ? 'न्यूज़रूम को प्रेषित करें' : 'Submit to Newsroom')}</span>
+                        </button>
+
+                        <a
+                          href={`mailto:${CANONICAL_EMAIL}`}
+                          className="text-[11px] font-mono text-ink-secondary hover:text-primary underline"
+                        >
+                          {isHindi ? `वैकल्पिक ईमेल: ${CANONICAL_EMAIL}` : `Direct email: ${CANONICAL_EMAIL}`}
+                        </a>
+                      </div>
                     </form>
                   )}
                 </div>
@@ -1811,7 +1962,7 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     {isHindi ? 'गोपनीयता नीति (Privacy Policy)' : 'Privacy Policy'}
                   </h1>
                   <p className="text-xs text-ink-muted mt-1">
-                    {isHindi ? 'अंतिम अद्यतन: 25 अगस्त 2026 • डिजिटल व्यक्तिगत डेटा संरक्षण अधिनियम 2023 के अनुरूप' : 'Last Updated: August 25, 2026 • Compliant with Digital Personal Data Protection Act, 2023 & IT Act, 2000'}
+                    {isHindi ? 'अंतिम अद्यतन: दिसंबर 2026 • डिजिटल व्यक्तिगत डेटा संरक्षण अधिनियम 2023 के अनुरूप' : 'Last Updated: December 2026 • Compliant with Digital Personal Data Protection Act, 2023 & IT Act, 2000'}
                   </p>
                 </div>
 
@@ -1871,8 +2022,8 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </h3>
                   <p>
                     {isHindi
-                      ? 'हम आपकी जानकारी को एन्क्रिप्टेड प्रोटोकॉल (TLS 1.3/HTTPS) और आधुनिक क्लाउड सुरक्षा के साथ सुरक्षित रखते हैं। पाठकों को अपनी व्यक्तिगत जानकारी देखने, सुधारने या स्थायी रूप से हटाने का पूरा अधिकार है।'
-                      : 'All data transmissions are protected via modern TLS 1.3 encryption. Under the DPDP Act 2023, you retain the full right to access, rectify, or request permanent deletion of your stored information by contacting our Data Protection Desk at privacy@npnewsmetro.com.'}
+                      ? `हम आपकी जानकारी को एन्क्रिप्टेड प्रोटोकॉल (TLS 1.3/HTTPS) और आधुनिक क्लाउड सुरक्षा के साथ सुरक्षित रखते हैं। पाठकों को अपनी व्यक्तिगत जानकारी देखने, सुधारने या स्थायी रूप से हटाने के लिए ${CANONICAL_EMAIL} पर संपर्क करने का पूरा अधिकार है।`
+                      : `All data transmissions are protected via modern TLS 1.3 encryption. Under the DPDP Act 2023, you retain the full right to access, rectify, or request permanent deletion of your stored information by contacting our Data Protection Desk at ${CANONICAL_EMAIL}.`}
                   </p>
 
                   <h3 className="font-serif text-base sm:text-lg font-bold text-ink pt-2">
@@ -1889,12 +2040,15 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                       {isHindi ? 'डेटा नियंत्रक एवं प्रकाशक संस्था विवरण:' : 'Data Controller & Registered Publisher Details:'}
                     </strong>
                     <div className="font-mono text-[11px] text-ink-secondary flex flex-wrap gap-x-3 gap-y-1">
-                      <span><strong>Entity:</strong> NP News Metro</span>
+                      <span><strong>Entity:</strong> {CANONICAL_ENTITY}</span>
                       <span>•</span>
                       <span><strong>MSME Reg.:</strong> <span className="font-bold text-primary">UDYAM-DL-02-0131551</span></span>
                       <span>•</span>
                       <span><strong>RNI Reg.:</strong> DEL HIN/2010/31544</span>
                     </div>
+                    <p className="text-[11px] font-mono text-ink-secondary">
+                      <strong>Grievance Officer:</strong> {GRIEVANCE_OFFICER} • <strong>Email:</strong> {CANONICAL_EMAIL}
+                    </p>
                     <p className="text-[11px] font-mono text-ink-secondary">
                       <strong>Official Address:</strong> Shiv Mandir Marg, Mandawali, Delhi - 110092
                     </p>
@@ -2011,7 +2165,7 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     {isHindi ? 'सेवा की शर्तें (Terms & Conditions)' : 'Terms & Conditions of Service'}
                   </h1>
                   <p className="text-xs text-ink-muted mt-1">
-                    {isHindi ? 'अंतिम अद्यतन: 25 अगस्त 2026 • वेबसाइट एवं डिजिटल सेवाओं के उपयोग संबंधी नियम' : 'Last Updated: August 25, 2026 • Legally binding terms governing access to npnewsmetro.com'}
+                    {isHindi ? 'अंतिम अद्यतन: दिसंबर 2026 • वेबसाइट एवं डिजिटल सेवाओं के उपयोग संबंधी नियम' : 'Last Updated: December 2026 • Legally binding terms governing access to npnewsmetro.com'}
                   </p>
                 </div>
 
@@ -2059,10 +2213,10 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                         : 'In accordance with the Information Technology (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021, grievances regarding published digital content can be submitted to our designated Grievance Officer:'}
                     </p>
                     <div className="bg-white p-3 rounded border border-border-subtle space-y-1 font-mono text-[11px] text-ink">
-                      <p><strong>Publisher Entity:</strong> NP News Metro (UDYAM-DL-02-0131551 | RNI: DEL HIN/2010/31544)</p>
-                      <p><strong>Grievance Officer:</strong> Mr. Anuj Sharma (Legal & Editorial Compliance)</p>
-                      <p><strong>Email:</strong> grievance@npnewsmetro.com</p>
-                      <p><strong>Official Address:</strong> NP News Metro, Shiv Mandir Marg, Mandawali, Delhi - 110092</p>
+                      <p><strong>Publisher Entity:</strong> {CANONICAL_ENTITY} (UDYAM-DL-02-0131551 | RNI: DEL HIN/2010/31544)</p>
+                      <p><strong>Grievance Officer:</strong> {GRIEVANCE_OFFICER} (Legal & Editorial Compliance)</p>
+                      <p><strong>Email:</strong> {CANONICAL_EMAIL}</p>
+                      <p><strong>Official Address:</strong> {CANONICAL_ENTITY}, Shiv Mandir Marg, Mandawali, Delhi - 110092</p>
                       <p><strong>Response Timeline:</strong> Acknowledgment within 24 hours; resolution within 15 days as mandated by law.</p>
                     </div>
                   </div>
@@ -2174,15 +2328,18 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
 
                   <p>
                     {isHindi ? 'पाठक किसी भी तथ्यात्मक त्रुटि की सूचना सीधे भेज सकते हैं:' : 'Readers can notify our fact-checking desk of any discrepancy directly at:'}{' '}
-                    <strong className="text-ink font-mono text-xs">corrections@npnewsmetro.com</strong>
+                    <a href={`mailto:${CANONICAL_EMAIL}`} className="text-ink font-mono text-xs font-bold underline">{CANONICAL_EMAIL}</a>
                   </p>
 
                   <div className="p-3 bg-surface-container/60 rounded border border-border-subtle text-xs space-y-1 font-mono">
                     <p className="text-ink font-sans font-bold text-[11px]">
-                      {isHindi ? 'वैधानिक अनुपालन एवं पंजीकरण संदर्भ:' : 'Statutory Redressal & Institutional Reference:'}
+                      {isHindi ? 'वैधानिक अनुपालन एवं शिकायत निवारण अधिकारी:' : 'Statutory Redressal & Grievance Officer:'}
                     </p>
                     <p className="text-[11px] text-ink-secondary">
-                      NP News Metro • MSME Reg: <strong className="text-primary font-bold">UDYAM-DL-02-0131551</strong> • RNI Reg: <strong>DEL HIN/2010/31544</strong>
+                      <strong>Entity:</strong> {CANONICAL_ENTITY} • <strong>Grievance Officer:</strong> {GRIEVANCE_OFFICER} • <strong>Email:</strong> {CANONICAL_EMAIL}
+                    </p>
+                    <p className="text-[11px] text-ink-secondary">
+                      MSME Reg: <strong className="text-primary font-bold">UDYAM-DL-02-0131551</strong> • RNI Reg: <strong>DEL HIN/2010/31544</strong>
                     </p>
                   </div>
                 </div>
@@ -2205,25 +2362,25 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     {isHindi ? 'एनपी न्यूज़ मेट्रो के साथ विज्ञापन करें' : 'Advertise with NP News Metro'}
                   </h1>
                   <p className="text-xs text-ink-muted mt-1">
-                    {isHindi ? 'भारत के 24 लाख से अधिक नीति-निर्माताओं, कॉर्पोरेट लीडर्स और जागरूक पाठकों तक पहुंचें' : 'Reach over 2.4 million high-net-worth professionals, CXOs, policymakers, and engaged urban readers'}
+                    {isHindi ? 'द्विभाषी (हिन्दी एवं अंग्रेजी) राष्ट्रीय समाचार मंच पर ब्रांड साझेदारी और प्रायोजित अभियान' : 'Brand-safe editorial sponsorships and direct advertising across our bilingual Hindi & English digital platform'}
                   </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
                   <div className="p-4 bg-surface-container/70 rounded border border-border-subtle">
-                    <span className="text-2xl font-serif font-bold text-primary block mb-1">2.4M+</span>
-                    <span className="text-xs font-bold text-ink">{isHindi ? 'मासिक सक्रिय पाठक' : 'Monthly Active Readers'}</span>
-                    <span className="text-[11px] text-ink-secondary block mt-0.5">{isHindi ? 'उच्च-नेटवर्थ पाठक वर्ग' : '78% Tier 1 & Metro presence'}</span>
+                    <span className="text-lg font-serif font-bold text-primary block mb-1">{isHindi ? 'द्विभाषी मंच' : 'Bilingual Edition'}</span>
+                    <span className="text-xs font-bold text-ink">{isHindi ? 'हिन्दी एवं अंग्रेजी कवरेज' : 'Hindi & English Coverage'}</span>
+                    <span className="text-[11px] text-ink-secondary block mt-0.5">{isHindi ? 'राष्ट्रीय और क्षेत्रीय पाठक वर्ग' : 'National & regional desks'}</span>
                   </div>
                   <div className="p-4 bg-surface-container/70 rounded border border-border-subtle">
-                    <span className="text-2xl font-serif font-bold text-primary block mb-1">85,000+</span>
-                    <span className="text-xs font-bold text-ink">{isHindi ? 'कार्यकारी न्यूज़लेटर ग्राहक' : 'Executive Subscribers'}</span>
-                    <span className="text-[11px] text-ink-secondary block mt-0.5">{isHindi ? '42% औसत ओपन रेट' : '42.4% avg daily open rate'}</span>
+                    <span className="text-lg font-serif font-bold text-primary block mb-1">{isHindi ? 'संपादकीय गुणवत्ता' : 'Brand-Safe Context'}</span>
+                    <span className="text-xs font-bold text-ink">{isHindi ? 'तथ्य-आधारित पत्रकारिता' : 'Verified Journalism'}</span>
+                    <span className="text-[11px] text-ink-secondary block mt-0.5">{isHindi ? 'स्पष्ट रूप से चिह्नित विज्ञापन' : 'Clearly labeled sponsored units'}</span>
                   </div>
                   <div className="p-4 bg-surface-container/70 rounded border border-border-subtle">
-                    <span className="text-2xl font-serif font-bold text-primary block mb-1">4.2 min</span>
-                    <span className="text-xs font-bold text-ink">{isHindi ? 'औसत पठन समय (Dwell Time)' : 'Avg Article Dwell Time'}</span>
-                    <span className="text-[11px] text-ink-secondary block mt-0.5">{isHindi ? 'गहन संपादकीय जुड़ाव' : 'Deep analytical engagement'}</span>
+                    <span className="text-lg font-serif font-bold text-primary block mb-1">{isHindi ? 'सीधी साझेदारी' : 'Direct Campaigns'}</span>
+                    <span className="text-xs font-bold text-ink">{isHindi ? 'लचीले डिस्प्ले प्रारूप' : 'Flexible Ad Formats'}</span>
+                    <span className="text-[11px] text-ink-secondary block mt-0.5">{isHindi ? 'हेडर, आर्टिकल व न्यूज़लेटर' : 'Header, article & briefing slots'}</span>
                   </div>
                 </div>
 
@@ -2232,15 +2389,15 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     {isHindi ? 'उपलब्ध विज्ञापन एवं प्रायोजन प्रारूप' : 'Available Advertising Solutions'}
                   </h3>
                   <ul className="list-disc pl-5 space-y-1 text-xs">
-                    <li><strong>Display & Rich Media:</strong> High-impact Leaderboards, Half-page MPU units, and In-article responsive slots.</li>
-                    <li><strong>Morning Briefing Sponsorships:</strong> Exclusive header brand integration in our daily executive newsletter.</li>
-                    <li><strong>Custom Native Content & Thought Leadership:</strong> Strictly designated sponsored investigative whitepapers.</li>
-                    <li><strong>Video Hub & Multimedia Sponsorships:</strong> Pre-roll and featured video placements on our dedicated Video Desk.</li>
+                    <li><strong>Display & Rich Media:</strong> Header leaderboards, sidebar units, and responsive in-article placements.</li>
+                    <li><strong>Morning Briefing Sponsorships:</strong> Brand integration within our daily editorial email briefing.</li>
+                    <li><strong>Sponsored Brand Features:</strong> Clearly labeled commercial features separate from independent newsroom reporting.</li>
+                    <li><strong>Video Hub & Multimedia Sponsorships:</strong> Contextual brand placements alongside video journalism dispatches.</li>
                   </ul>
 
                   <p className="pt-2">
-                    {isHindi ? 'मीडिया किट (Media Kit), दर कार्ड और कस्टमाइज़्ड प्रायोजन के लिए संपर्क करें:' : 'For our comprehensive Media Kit, rate card, and bespoke brand solutions, contact our commercial desk at:'}{' '}
-                    <strong className="text-ink font-mono text-xs">advertise@npnewsmetro.com</strong>
+                    {isHindi ? 'मीडिया किट (Media Kit), दर कार्ड और कस्टमाइज़्ड प्रायोजन के लिए संपर्क करें:' : 'For our Media Kit, rate card, and bespoke brand solutions, contact our commercial desk at:'}{' '}
+                    <a href={`mailto:${CANONICAL_EMAIL}`} className="text-ink font-mono text-xs font-bold underline">{CANONICAL_EMAIL}</a>
                   </p>
 
                   <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1.5 font-sans mt-3">
@@ -2248,7 +2405,7 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                       {isHindi ? 'कॉर्पोरेट बिलिंग एवं संस्थागत साख:' : 'Corporate Billing & Institutional Credentials:'}
                     </span>
                     <p className="font-mono text-[11px] text-slate-700">
-                      <strong>Entity:</strong> NP News Metro • <strong>MSME / Udyam Reg.:</strong> <span className="font-bold text-primary">UDYAM-DL-02-0131551</span> • <strong>RNI Reg.:</strong> DEL HIN/2010/31544
+                      <strong>Entity:</strong> {CANONICAL_ENTITY} • <strong>MSME / Udyam Reg.:</strong> <span className="font-bold text-primary">UDYAM-DL-02-0131551</span> • <strong>RNI Reg.:</strong> DEL HIN/2010/31544
                     </p>
                     <p className="font-mono text-[11px] text-slate-700">
                       <strong>Official Address:</strong> Shiv Mandir Marg, Mandawali, Delhi - 110092
@@ -2311,14 +2468,206 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                   </h3>
                   <p>
                     {isHindi
-                      ? 'आप अपनी ब्राउज़र सेटिंग्स के माध्यम से किसी भी समय कुकीज़ को ब्लॉक या हटा सकते हैं।'
-                      : 'You have the right to accept or reject cookies through your browser controls. Most web browsers allow you to manage cookie settings in their privacy preferences menu.'}
+                      ? 'आप नीचे दिए गए बटन से किसी भी समय अपनी कुकी सहमति बदल सकते हैं या अपने ब्राउज़र की सेटिंग्स से कुकीज़ को प्रबंधित कर सकते हैं।'
+                      : 'You can update or withdraw your consent anytime using the Cookie Preferences button below, or manage cookies directly via your web browser settings.'}
                   </p>
 
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openCookieSettingsModal()}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-container text-white text-xs font-bold rounded-sm transition-colors cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-secondary-gold" />
+                      <span>{isHindi ? 'कुकी प्राथमिकताएं बदलें / प्रबंधित करें' : 'Open Cookie Preferences'}</span>
+                    </button>
+                  </div>
+
                   <div className="p-3 bg-surface-container/60 rounded border border-border-subtle text-[11px] font-mono text-ink-muted mt-3">
-                    <span>NP News Metro • MSME Reg. UDYAM-DL-02-0131551 • RNI Reg. DEL HIN/2010/31544</span>
+                    <span>{CANONICAL_ENTITY} • MSME Reg. UDYAM-DL-02-0131551 • RNI Reg. DEL HIN/2010/31544 • {CANONICAL_EMAIL}</span>
                   </div>
                 </div>
+              </article>
+            )}
+
+            {/* =========================================================================
+                10B. DAILY DIGITAL EDITION (E-PAPER / E-DIGEST)
+               ========================================================================= */}
+            {currentPage === 'epaper' && (
+              <article className="space-y-6">
+                <div className="border-b-4 border-double border-primary pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <Newspaper className="w-4 h-4 text-editorial-red" />
+                      <span className="text-xs font-bold uppercase tracking-widest text-editorial-red">
+                        {isHindi ? 'दैनिक डिजिटल संस्करण (ई-पेपर)' : 'Daily Digital Edition • E-Digest'}
+                      </span>
+                    </div>
+                    <h1 className="font-serif text-3xl sm:text-4xl font-extrabold text-ink tracking-tight">
+                      {isHindi ? 'एनपी न्यूज़ मेट्रो — दैनिक ई-पेपर' : 'NP News Metro — Daily e-Paper'}
+                    </h1>
+                    <p className="text-xs text-ink-muted mt-1 font-medium">
+                      {getFormattedTodayDate(language, false)} • RNI: DEL HIN/2010/31544 • MSME: UDYAM-DL-02-0131551
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary hover:bg-primary-container text-white text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer shrink-0 print:hidden"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-secondary-gold" />
+                    <span>{isHindi ? 'संस्करण प्रिंट करें' : 'Print Edition'}</span>
+                  </button>
+                </div>
+
+                {isLoadingEpaper && epaperPosts.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-ink-muted border border-border-subtle rounded bg-surface-container/30">
+                    {isHindi ? 'आज का डिजिटल संस्करण संकलित किया जा रहा है...' : 'Compiling today’s digital edition...'}
+                  </div>
+                ) : epaperPosts.length === 0 ? (
+                  <div className="p-8 text-center space-y-3 border border-border-subtle rounded bg-surface-container/30">
+                    <Newspaper className="w-10 h-10 text-ink-muted mx-auto" />
+                    <h2 className="font-serif text-lg font-bold text-ink">
+                      {isHindi ? 'संस्करण तैयार हो रहा है' : 'Edition Updating'}
+                    </h2>
+                    <p className="text-xs text-ink-secondary max-w-md mx-auto">
+                      {isHindi
+                        ? 'प्रकाशन फ़ीड से ताज़ा खबरें जुड़ते ही आज का ई-पेपर यहाँ उपलब्ध होगा।'
+                        : 'Published headlines from our newsroom desks appear here automatically as stories publish.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-8">
+                    {/* Front Page Top Headlines */}
+                    <section className="space-y-3">
+                      <div className="flex items-center justify-between border-b-2 border-primary pb-1.5">
+                        <h2 className="font-serif text-lg font-bold text-ink uppercase tracking-wide">
+                          {isHindi ? 'प्रथम पृष्ठ — प्रमुख सुर्खियाँ' : 'Front Page — Lead Dispatches'}
+                        </h2>
+                        <span className="text-[11px] font-mono text-ink-muted">
+                          {isHindi ? `${epaperPosts.length} प्रकाशित रिपोर्ट` : `${epaperPosts.length} Published Stories`}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {epaperPosts.slice(0, 4).map((post) => {
+                          const loc = getLocalizedPost(post, language);
+                          const articleHref = `/${post.category}/${post.slug}`;
+                          return (
+                            <a
+                              key={post.id}
+                              href={articleHref}
+                              onClick={(e) => {
+                                if (onSelectPost) {
+                                  e.preventDefault();
+                                  onSelectPost(post);
+                                }
+                              }}
+                              className="group block border border-border-subtle rounded-sm overflow-hidden bg-surface-lowest hover:border-primary/50 transition-all shadow-2xs"
+                            >
+                              {loc.featuredImage && (
+                                <div className="aspect-[16/9] bg-surface-container overflow-hidden">
+                                  <img
+                                    src={getOptimizedImageUrl(loc.featuredImage, 640)}
+                                    alt={loc.imageAlt || loc.title}
+                                    onError={handleImageError}
+                                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                                    loading="lazy"
+                                  />
+                                </div>
+                              )}
+                              <div className="p-3.5 space-y-1.5">
+                                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-secondary">
+                                  <span>{loc.category}</span>
+                                  <span className="font-mono text-ink-muted">
+                                    {new Date(post.publishedAt).toLocaleDateString(isHindi ? 'hi-IN' : 'en-IN', {
+                                      day: 'numeric',
+                                      month: 'short',
+                                    })}
+                                  </span>
+                                </div>
+                                <h3 className="font-serif text-base font-bold text-ink group-hover:text-primary leading-snug line-clamp-2">
+                                  {loc.title}
+                                </h3>
+                                {loc.dek && (
+                                  <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">
+                                    {loc.dek}
+                                  </p>
+                                )}
+                              </div>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    </section>
+
+                    {/* Section-wise Newspaper Digest */}
+                    <section className="space-y-4">
+                      <h2 className="font-serif text-lg font-bold text-ink border-b-2 border-secondary pb-1.5">
+                        {isHindi ? 'अनुभाग-वार समाचार संकलन' : 'Section-Wise Edition Digest'}
+                      </h2>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        {mockCategories
+                          .filter((c) => c.slug !== 'economy' && c.slug !== 'videos' && c.slug !== 'photos')
+                          .map((cat) => {
+                            const sectionPosts = epaperPosts.filter((p) => p.category === cat.slug).slice(0, 5);
+                            if (sectionPosts.length === 0) return null;
+                            const secLabel = isHindi && cat.nameHi ? cat.nameHi : cat.name;
+                            return (
+                              <div key={cat.id} className="p-4 bg-surface-container/40 border border-border-subtle rounded-sm space-y-2.5">
+                                <div className="flex items-center justify-between border-b border-border-subtle pb-1.5">
+                                  <h3 className="font-serif text-sm font-bold text-primary uppercase tracking-wider">
+                                    {secLabel}
+                                  </h3>
+                                  <a
+                                    href={`/category/${cat.slug}`}
+                                    onClick={(e) => {
+                                      if (onNavigateCategory) {
+                                        e.preventDefault();
+                                        onNavigateCategory(cat.slug);
+                                      }
+                                    }}
+                                    className="text-[11px] font-semibold text-secondary hover:underline"
+                                  >
+                                    {isHindi ? 'सभी पढ़ें →' : 'Desk →'}
+                                  </a>
+                                </div>
+
+                                <ul className="divide-y divide-border-subtle/70">
+                                  {sectionPosts.map((sp) => {
+                                    const locSp = getLocalizedPost(sp, language);
+                                    return (
+                                      <li key={sp.id} className="py-2 first:pt-0 last:pb-0">
+                                        <a
+                                          href={`/${sp.category}/${sp.slug}`}
+                                          onClick={(e) => {
+                                            if (onSelectPost) {
+                                              e.preventDefault();
+                                              onSelectPost(sp);
+                                            }
+                                          }}
+                                          className="block group"
+                                        >
+                                          <p className="font-serif text-xs sm:text-sm font-bold text-ink group-hover:text-primary leading-snug">
+                                            {locSp.title}
+                                          </p>
+                                          <span className="text-[10px] text-ink-muted">
+                                            {sp.readTime || '3 min read'}
+                                          </span>
+                                        </a>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </section>
+                  </div>
+                )}
               </article>
             )}
 
@@ -2384,27 +2733,32 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     </h3>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {[
-                        { slug: 'india', label: isHindi ? 'राष्ट्रीय समाचार (India)' : 'National News (India)' },
-                        { slug: 'politics', label: isHindi ? 'राजनीति एवं संसद' : 'Politics & Parliament' },
-                        { slug: 'business', label: isHindi ? 'व्यापार एवं बाज़ार' : 'Business & Economy' },
-                        { slug: 'technology', label: isHindi ? 'तकनीक एवं एआई' : 'Technology & AI' },
-                        { slug: 'world', label: isHindi ? 'वैश्विक मामले' : 'World & Diplomacy' },
-                        { slug: 'sports', label: isHindi ? 'खेल एवं क्रिकेट' : 'Sports & Cricket' },
-                        { slug: 'entertainment', label: isHindi ? 'सिनेमा एवं कला' : 'Cinema & Entertainment' },
-                        { slug: 'lifestyle', label: isHindi ? 'जीवनशैली एवं पर्यावरण' : 'Lifestyle & Environment' },
-                        { slug: 'opinion', label: isHindi ? 'संपादकीय विचार एवं विश्लेषण' : 'Opinion & Editorials' },
-                        { slug: 'videos', label: isHindi ? 'वीडियो एक्सप्लेनर्स' : 'Video Hub' },
-                        { slug: 'photos', label: isHindi ? 'फोटो गैलरी' : 'Photo Galleries' },
-                        { slug: 'latest', label: isHindi ? 'ताज़ा खबरें' : 'Latest News Wire' },
+                        { slug: 'india', href: '/category/india', label: isHindi ? 'राष्ट्रीय समाचार (India)' : 'National News (India)' },
+                        { slug: 'politics', href: '/category/politics', label: isHindi ? 'राजनीति एवं संसद' : 'Politics & Parliament' },
+                        { slug: 'business', href: '/category/business', label: isHindi ? 'व्यापार एवं अर्थव्यवस्था' : 'Business & Economy' },
+                        { slug: 'technology', href: '/category/technology', label: isHindi ? 'तकनीक एवं एआई' : 'Technology & AI' },
+                        { slug: 'world', href: '/category/world', label: isHindi ? 'वैश्विक मामले' : 'World & Diplomacy' },
+                        { slug: 'sports', href: '/category/sports', label: isHindi ? 'खेल एवं क्रिकेट' : 'Sports & Cricket' },
+                        { slug: 'entertainment', href: '/category/entertainment', label: isHindi ? 'सिनेमा एवं कला' : 'Cinema & Entertainment' },
+                        { slug: 'lifestyle', href: '/category/lifestyle', label: isHindi ? 'जीवनशैली एवं पर्यावरण' : 'Lifestyle & Environment' },
+                        { slug: 'opinion', href: '/category/opinion', label: isHindi ? 'संपादकीय विचार एवं विश्लेषण' : 'Opinion & Editorials' },
+                        { slug: 'videos', href: '/videos', label: isHindi ? 'वीडियो एक्सप्लेनर्स' : 'Video Hub' },
+                        { slug: 'photos', href: '/photos', label: isHindi ? 'फोटो गैलरी' : 'Photo Galleries' },
+                        { slug: 'latest', href: '/latest', label: isHindi ? 'ताज़ा खबरें' : 'Latest News Wire' },
                       ].map((item) => (
-                        <button
+                        <a
                           key={item.slug}
-                          onClick={() => onNavigateCategory ? onNavigateCategory(item.slug) : onNavigateHome()}
+                          href={item.href}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            if (onNavigateCategory) onNavigateCategory(item.slug);
+                            else onNavigateHome();
+                          }}
                           className="text-left p-2 bg-surface-container/60 hover:bg-surface-container rounded border border-border-subtle text-ink font-semibold flex items-center justify-between cursor-pointer"
                         >
                           <span>{item.label}</span>
                           <ChevronRight className="w-3.5 h-3.5 text-ink-muted" />
-                        </button>
+                        </a>
                       ))}
                     </div>
                   </div>
@@ -2416,17 +2770,18 @@ export const StaticInfoTemplate: React.FC<StaticInfoTemplateProps> = ({
                     </h3>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {menuItems.filter(m => m.id !== 'sitemap').map((m) => (
-                        <button
+                        <a
                           key={m.id}
-                          onClick={() => {
-                            setCurrentPage(m.id as StaticPageType);
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          href={`/${m.id}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigateStaticTab(m.id as StaticPageType);
                           }}
                           className="text-left p-2 bg-surface-container/60 hover:bg-surface-container rounded border border-border-subtle text-ink font-semibold flex items-center justify-between cursor-pointer"
                         >
                           <span>{m.label}</span>
                           <ChevronRight className="w-3.5 h-3.5 text-ink-muted" />
-                        </button>
+                        </a>
                       ))}
                     </div>
                   </div>

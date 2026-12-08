@@ -1,8 +1,8 @@
 import React from 'react';
-import { Mail, ArrowRight, ShieldCheck, Rss, Globe, Award, ExternalLink } from 'lucide-react';
-import { mockCategories } from '../../data/mockWpData';
+import { Mail, ArrowRight, Rss, Globe } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { LanguageSelector } from './LanguageSelector';
+import { openCookieSettingsModal } from '../common/CookieConsentBanner';
 
 interface SiteFooterProps {
   onNavigateCategory: (slug: string) => void;
@@ -94,9 +94,9 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
             </h5>
             <ul className="space-y-1.5 text-slate-300">
               <li><a href="/category/business" onClick={(e) => { e.preventDefault(); onNavigateCategory('business'); }} className="hover:text-secondary-gold transition-colors">{isHindi ? 'शेयर बाजार एवं सेंसेक्स' : 'Markets & Sensex'}</a></li>
-              <li><a href="/category/economy" onClick={(e) => { e.preventDefault(); onNavigateCategory('economy'); }} className="hover:text-secondary-gold transition-colors">{isHindi ? 'अर्थव्यवस्था एवं जीडीपी' : 'Macroeconomy & GDP'}</a></li>
+              <li><a href="/category/business" onClick={(e) => { e.preventDefault(); onNavigateCategory('business'); }} className="hover:text-secondary-gold transition-colors">{isHindi ? 'अर्थव्यवस्था एवं जीडीपी' : 'Macroeconomy & GDP'}</a></li>
               <li><a href="/category/business" onClick={(e) => { e.preventDefault(); onNavigateCategory('business'); }} className="hover:text-secondary-gold transition-colors">{isHindi ? 'स्टार्टअप्स एवं यूनिकॉर्न्स' : 'Startups & Tech Unicorns'}</a></li>
-              <li><a href="/category/economy" onClick={(e) => { e.preventDefault(); onNavigateCategory('economy'); }} className="hover:text-secondary-gold transition-colors">{isHindi ? 'आरबीआई एवं मौद्रिक नीति' : 'RBI & Monetary Policy'}</a></li>
+              <li><a href="/category/business" onClick={(e) => { e.preventDefault(); onNavigateCategory('business'); }} className="hover:text-secondary-gold transition-colors">{isHindi ? 'आरबीआई एवं मौद्रिक नीति' : 'RBI & Monetary Policy'}</a></li>
             </ul>
           </div>
 
@@ -211,10 +211,12 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-400">
             <a href="/about" onClick={(e) => { e.preventDefault(); onNavigateStatic('about'); }} className="hover:text-white underline">{isHindi ? 'हमारे बारे में' : 'About Us'}</a>
             <a href="/contact" onClick={(e) => { e.preventDefault(); onNavigateStatic('contact'); }} className="hover:text-white underline">{isHindi ? 'संपर्क करें' : 'Contact Us'}</a>
+            <a href="/epaper" onClick={(e) => { e.preventDefault(); onNavigateStatic('epaper'); }} className="hover:text-white underline">{t.epaper}</a>
             <a href="/privacy" onClick={(e) => { e.preventDefault(); onNavigateStatic('privacy'); }} className="hover:text-white underline">{t.privacyPolicy}</a>
             <a href="/disclaimer" onClick={(e) => { e.preventDefault(); onNavigateStatic('disclaimer'); }} className="hover:text-white underline">{isHindi ? 'अस्वीकरण (Disclaimer)' : 'Disclaimer'}</a>
             <a href="/terms" onClick={(e) => { e.preventDefault(); onNavigateStatic('terms'); }} className="hover:text-white underline">{t.termsOfService}</a>
-            <a href="/cookie-policy" onClick={(e) => { e.preventDefault(); onNavigateStatic('cookie-policy'); }} className="hover:text-white underline">{isHindi ? 'कुकी सेटिंग्स' : 'Cookie Settings'}</a>
+            <a href="/cookie-policy" onClick={(e) => { e.preventDefault(); onNavigateStatic('cookie-policy'); }} className="hover:text-white underline">{isHindi ? 'कुकी नीति' : 'Cookie Policy'}</a>
+            <button type="button" onClick={() => openCookieSettingsModal()} className="hover:text-white underline cursor-pointer">{isHindi ? 'कुकी सेटिंग्स' : 'Cookie Settings'}</button>
             <a href="/ethics" onClick={(e) => { e.preventDefault(); onNavigateStatic('ethics'); }} className="hover:text-white underline">{t.editorialPolicy}</a>
             <a href="/corrections" onClick={(e) => { e.preventDefault(); onNavigateStatic('corrections'); }} className="hover:text-white underline">{isHindi ? 'शिकायत निवारण' : 'Grievance Officer'}</a>
             <a href="/sitemap" onClick={(e) => { e.preventDefault(); onNavigateStatic('sitemap'); }} className="hover:text-white underline">{isHindi ? 'साइटमैप' : 'Sitemap'}</a>

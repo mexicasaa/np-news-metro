@@ -15,8 +15,9 @@ import { getAdsVisibility } from './services/adService';
 import { SkeletonCard } from './components/common/SkeletonCard';
 import { AdminLoginModal } from './components/admin/AdminLoginModal';
 
-import { WpPost, WpVideo, WpGallery } from './types/wordpress';
-import { mockVideos, mockGalleries } from './data/mockWpData';
+import { WpPost, WpVideo } from './types/wordpress';
+import { mockVideos } from './data/mockWpData';
+import { CookieConsentBanner } from './components/common/CookieConsentBanner';
 import { getStoredPosts, savePublishedPost, popRefreshSession, clearAutoSaveSession, getStoredVideos, isPostPublished, removeStoredDraft } from './utils/newsStorage';
 import { getPublishedArticles, getEditorialArticles, getArticleBySlug, saveArticle, deleteArticle, getDeletedArticles, restoreDeletedArticle, permanentDeleteArticle, DeletedArticle, mapDbToWpPost, invalidateArticleClientCache, markContentUpdated } from './services/articleService';
 import { getCurrentUserProfile, getProfilesList, ensureAuthenticatedSession, signOut as authSignOut } from './services/authService';
@@ -80,6 +81,7 @@ interface ParsedRoute {
   viewMode: 'public' | 'admin';
   template: string;
   category: string;
+  isMetromatRoute?: boolean;
   post?: WpPost;
   video?: WpVideo;
   authorId: string;
@@ -87,6 +89,47 @@ interface ParsedRoute {
   searchQuery: string;
   isAdminLoginModalOpen: boolean;
 }
+
+const STATIC_PAGE_ALIASES: Record<string, StaticPageType> = {
+  'about': 'about',
+  'about-us': 'about',
+  'contact': 'contact',
+  'contact-us': 'contact',
+  'privacy': 'privacy',
+  'privacy-policy': 'privacy',
+  'privacy_policy': 'privacy',
+  'disclaimer': 'disclaimer',
+  'editorial-disclaimer': 'disclaimer',
+  'terms': 'terms',
+  'terms-and-conditions': 'terms',
+  'terms-conditions': 'terms',
+  'terms-of-service': 'terms',
+  'terms_and_conditions': 'terms',
+  'cookie-policy': 'cookie-policy',
+  'cookies': 'cookie-policy',
+  'ethics': 'ethics',
+  'editorial-policy': 'ethics',
+  'code-of-ethics': 'ethics',
+  'editorial-team': 'editorial-team',
+  'team': 'editorial-team',
+  'masthead': 'editorial-team',
+  'corrections': 'corrections',
+  'grievance': 'corrections',
+  'advertise': 'advertise',
+  'advertise-with-us': 'advertise',
+  'advertising': 'advertise',
+  'sitemap': 'sitemap',
+  'directory': 'sitemap',
+  'epaper': 'epaper',
+  'e-paper': 'epaper',
+  'digital-edition': 'epaper',
+};
+
+const KNOWN_DESK_SLUGS = [
+  'india', 'politics', 'business', 'economy', 'technology', 'world', 'sports',
+  'entertainment', 'lifestyle', 'opinion', 'metromat', 'metro-mat', 'crime',
+  'social', 'astrology', 'religion',
+];
 
 const parseUrlRoute = (currentPosts: WpPost[], currentVideos: WpVideo[], isInitialLoad: boolean = false): ParsedRoute => {
   if (typeof window === 'undefined') {
@@ -218,45 +261,13 @@ const parseUrlRoute = (currentPosts: WpPost[], currentVideos: WpVideo[], isIniti
   }
 
   // 5. Static Pages & Aliases
-  const staticPageAliases: Record<string, StaticPageType> = {
-    'about': 'about',
-    'about-us': 'about',
-    'contact': 'contact',
-    'contact-us': 'contact',
-    'privacy': 'privacy',
-    'privacy-policy': 'privacy',
-    'privacy_policy': 'privacy',
-    'disclaimer': 'disclaimer',
-    'editorial-disclaimer': 'disclaimer',
-    'terms': 'terms',
-    'terms-and-conditions': 'terms',
-    'terms-conditions': 'terms',
-    'terms-of-service': 'terms',
-    'terms_and_conditions': 'terms',
-    'cookie-policy': 'cookie-policy',
-    'cookies': 'cookie-policy',
-    'ethics': 'ethics',
-    'editorial-policy': 'ethics',
-    'code-of-ethics': 'ethics',
-    'editorial-team': 'editorial-team',
-    'team': 'editorial-team',
-    'masthead': 'editorial-team',
-    'corrections': 'corrections',
-    'grievance': 'corrections',
-    'advertise': 'advertise',
-    'advertise-with-us': 'advertise',
-    'advertising': 'advertise',
-    'sitemap': 'sitemap',
-    'directory': 'sitemap',
-  };
-
-  if (staticPageAliases[cleanPath]) {
+  if (STATIC_PAGE_ALIASES[cleanPath]) {
     return {
       viewMode: 'public',
       template: 'static',
       category: 'india',
       authorId: 'author-1',
-      staticPage: staticPageAliases[cleanPath],
+      staticPage: STATIC_PAGE_ALIASES[cleanPath],
       searchQuery: '',
       isAdminLoginModalOpen: false,
     };
@@ -303,11 +314,13 @@ const parseUrlRoute = (currentPosts: WpPost[], currentVideos: WpVideo[], isIniti
   // 7. Category Desk (/category/:slug)
   if (cleanPath.startsWith('category/')) {
     const cSlug = cleanPath.replace(/^category\//, '');
-    const normalizedCat = (cSlug === 'metromat' || cSlug === 'metro-mat') ? 'opinion' : cSlug;
+    const isMetromat = cSlug === 'metromat' || cSlug === 'metro-mat';
+    const normalizedCat = isMetromat ? 'opinion' : (cSlug === 'economy' ? 'business' : cSlug);
     return {
       viewMode: 'public',
       template: 'category',
       category: normalizedCat,
+      isMetromatRoute: isMetromat,
       authorId: 'author-1',
       staticPage: 'about',
       searchQuery: '',
@@ -329,14 +342,15 @@ const parseUrlRoute = (currentPosts: WpPost[], currentVideos: WpVideo[], isIniti
     };
   }
 
-  // 9. Single category slug directly: /india, /politics, /business, /economy, /technology, /world, /sports, /entertainment, /lifestyle, /opinion, /metromat, /crime, /social, /astrology, /religion
-  const knownDeskSlugs = ['india', 'politics', 'business', 'economy', 'technology', 'world', 'sports', 'entertainment', 'lifestyle', 'opinion', 'metromat', 'metro-mat', 'crime', 'social', 'astrology', 'religion'];
-  if (knownDeskSlugs.includes(cleanPath)) {
-    const normalizedCat = (cleanPath === 'metromat' || cleanPath === 'metro-mat') ? 'opinion' : cleanPath;
+  // 9. Single category slug directly
+  if (KNOWN_DESK_SLUGS.includes(cleanPath)) {
+    const isMetromat = cleanPath === 'metromat' || cleanPath === 'metro-mat';
+    const normalizedCat = isMetromat ? 'opinion' : (cleanPath === 'economy' ? 'business' : cleanPath);
     return {
       viewMode: 'public',
       template: 'category',
       category: normalizedCat,
+      isMetromatRoute: isMetromat,
       authorId: 'author-1',
       staticPage: 'about',
       searchQuery: '',
@@ -447,9 +461,9 @@ function AppContent() {
   const [viewMode, setViewMode] = useState<'public' | 'admin'>(initialRoute.viewMode);
   const [currentTemplate, setCurrentTemplate] = useState<string>(initialRoute.template);
   const [selectedCategory, setSelectedCategory] = useState<string>(initialRoute.category);
+  const [isMetromatRoute, setIsMetromatRoute] = useState<boolean>(Boolean(initialRoute.isMetromatRoute));
   const [selectedPost, setSelectedPost] = useState<WpPost>(initialRoute.post || posts[0]);
   const [selectedVideo, setSelectedVideo] = useState<WpVideo>(initialRoute.video || videos[0] || mockVideos[0]);
-  const [selectedGallery, setSelectedGallery] = useState<WpGallery>(mockGalleries[0]);
   const [selectedAuthorId, setSelectedAuthorId] = useState<string>(initialRoute.authorId);
   const [staticPage, setStaticPage] = useState<StaticPageType>(initialRoute.staticPage);
   const [searchQuery, setSearchQuery] = useState<string>(initialRoute.searchQuery || '');
@@ -482,10 +496,15 @@ function AppContent() {
 
     const segments = cleanPath.split('/');
     const candidateSlug = segments[segments.length - 1];
-    const knownDeskSlugs = ['latest', 'trending', 'photos', 'gallery', 'search', 'india', 'politics', 'business', 'economy', 'technology', 'world', 'sports', 'entertainment', 'lifestyle', 'opinion', 'crime', 'social', 'astrology', 'religion'];
-    const staticPages = ['about', 'privacy', 'terms', 'cookie-policy', 'ethics', 'editorial-team', 'corrections', 'advertise', 'contact', 'sitemap'];
+    const fixedRoutes = ['latest', 'trending', 'photos', 'gallery', 'search'];
     
-    if (knownDeskSlugs.includes(cleanPath) || staticPages.includes(cleanPath) || cleanPath.startsWith('category/') || cleanPath.startsWith('author/')) {
+    if (
+      fixedRoutes.includes(cleanPath) ||
+      KNOWN_DESK_SLUGS.includes(cleanPath) ||
+      Boolean(STATIC_PAGE_ALIASES[cleanPath]) ||
+      cleanPath.startsWith('category/') ||
+      cleanPath.startsWith('author/')
+    ) {
       return;
     }
 
@@ -638,6 +657,7 @@ function AppContent() {
     setViewMode(route.viewMode);
     setCurrentTemplate(route.template);
     if (route.category) setSelectedCategory(route.category);
+    setIsMetromatRoute(Boolean(route.isMetromatRoute));
     if (route.post) {
       setSelectedPost((prev) => {
         // If the currently selected post is already this same article and has full content,
@@ -700,13 +720,12 @@ function AppContent() {
         // Purpose-specific lightweight fetch from Vercel Edge Cache (0 full content bodies)
         const rawPath = typeof window !== 'undefined' ? window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase() : '';
         const pathSegments = rawPath ? rawPath.split('/') : [];
-        const knownDeskSlugs = ['latest', 'trending', 'photos', 'gallery', 'search', 'india', 'politics', 'business', 'economy', 'technology', 'world', 'sports', 'entertainment', 'lifestyle', 'opinion', 'metromat', 'metro-mat', 'crime', 'social', 'astrology', 'religion'];
-        const staticPages = ['about', 'privacy', 'terms', 'cookie-policy', 'ethics', 'editorial-team', 'corrections', 'advertise', 'contact', 'sitemap', 'disclaimer'];
+        const fixedPaths = ['latest', 'trending', 'photos', 'gallery', 'search'];
 
         const isDirectArticle = (pathSegments.length > 1 && !rawPath.startsWith('category/') && !rawPath.startsWith('author/') && !rawPath.startsWith('admin') && !rawPath.startsWith('videos/')) ||
-          (pathSegments.length === 1 && !knownDeskSlugs.includes(rawPath) && !staticPages.includes(rawPath) && !rawPath.startsWith('admin'));
+          (pathSegments.length === 1 && !fixedPaths.includes(rawPath) && !KNOWN_DESK_SLUGS.includes(rawPath) && !STATIC_PAGE_ALIASES[rawPath] && !rawPath.startsWith('admin'));
 
-        const isCategoryRoute = rawPath.startsWith('category/') || (pathSegments.length === 1 && knownDeskSlugs.includes(rawPath));
+        const isCategoryRoute = rawPath.startsWith('category/') || (pathSegments.length === 1 && KNOWN_DESK_SLUGS.includes(rawPath));
         const isLatestRoute = rawPath === 'latest';
         const isSearchRoute = rawPath === 'search';
         const isVideoRoute = rawPath.includes('video');
@@ -1113,25 +1132,37 @@ function AppContent() {
 
   const handleSelectCategory = (slug: string) => {
     setViewMode('public');
-    if (slug === 'home') {
+    const cleanSlug = slug === 'economy' ? 'business' : slug;
+    if (cleanSlug === 'home') {
+      setIsMetromatRoute(false);
       setCurrentTemplate('homepage');
       if (typeof window !== 'undefined') window.history.pushState({ view: 'public' }, '', '/');
-    } else if (slug === 'latest') {
+    } else if (cleanSlug === 'latest') {
+      setIsMetromatRoute(false);
       setCurrentTemplate('latest');
       if (typeof window !== 'undefined') window.history.pushState({ view: 'public' }, '', '/latest');
-    } else if (slug === 'videos') {
+    } else if (cleanSlug === 'videos') {
+      setIsMetromatRoute(false);
       setCurrentTemplate('video-hub');
       if (typeof window !== 'undefined') window.history.pushState({ view: 'public' }, '', '/videos');
-    } else if (slug === 'photos') {
+    } else if (cleanSlug === 'photos') {
+      setIsMetromatRoute(false);
       setCurrentTemplate('gallery');
       if (typeof window !== 'undefined') window.history.pushState({ view: 'public' }, '', '/photos');
-    } else if (slug === 'trending') {
+    } else if (cleanSlug === 'trending') {
+      setIsMetromatRoute(false);
       setCurrentTemplate('trending');
       if (typeof window !== 'undefined') window.history.pushState({ view: 'public' }, '', '/trending');
-    } else {
-      setSelectedCategory(slug);
+    } else if (cleanSlug === 'metromat' || cleanSlug === 'metro-mat') {
+      setSelectedCategory('opinion');
+      setIsMetromatRoute(true);
       setCurrentTemplate('category');
-      if (typeof window !== 'undefined') window.history.pushState({ view: 'public', category: slug }, '', `/category/${slug}`);
+      if (typeof window !== 'undefined') window.history.pushState({ view: 'public', category: 'opinion', metromat: true }, '', '/metromat');
+    } else {
+      setSelectedCategory(cleanSlug);
+      setIsMetromatRoute(false);
+      setCurrentTemplate('category');
+      if (typeof window !== 'undefined') window.history.pushState({ view: 'public', category: cleanSlug }, '', `/category/${cleanSlug}`);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1855,6 +1886,8 @@ function AppContent() {
         'corrections': 'Corrections & Grievance Redressal Policy',
         'advertise': 'Advertise With Us',
         'cookie-policy': 'Cookie Policy',
+        'epaper': 'Daily Digital Edition (e-Paper) — NP News Metro',
+        'sitemap': 'Sitemap & Editorial Directory — NP News Metro',
       };
       return {
         metadata: {
@@ -1894,18 +1927,22 @@ function AppContent() {
     }
 
     if (currentTemplate === 'category') {
-      const isMetromat = selectedCategory === 'opinion' || selectedCategory === 'metromat';
-      const catTitle = isMetromat
+      const effectiveCategory = selectedCategory === 'economy' ? 'business' : selectedCategory;
+      const isMetromat = isMetromatRoute || effectiveCategory === 'metromat';
+      const isOpinion = effectiveCategory === 'opinion' || isMetromat;
+      const catTitle = isOpinion
         ? (isHindi ? 'मैट्रो मत — संपादकीय विचार, स्तंभ एवं जनमत' : 'Metromat — Editorial Voice, Opinions & Public Pulse')
-        : `${selectedCategory.toUpperCase()} News & Latest Analysis`;
-      const catDesc = isMetromat
+        : `${effectiveCategory.toUpperCase()} News & Latest Analysis`;
+      const catDesc = isOpinion
         ? (isHindi ? 'एनपी न्यूज़ मेट्रो का संपादकीय एवं वैचारिक मंच — स्वतंत्र विश्लेषण, तीक्ष्ण दृष्टिकोण और दैनिक जनमत।' : 'The editorial, opinion and analytical desk of NP News Metro — independent analysis and public pulse.')
-        : `Latest breaking headlines, reports, and exclusive analysis in ${selectedCategory}.`;
+        : `Latest breaking headlines, reports, and exclusive analysis in ${effectiveCategory}.`;
       return {
         metadata: {
           title: catTitle,
           description: catDesc,
-          canonicalUrl: isMetromat ? 'https://www.npnewsmetro.com/metromat' : `https://www.npnewsmetro.com/category/${selectedCategory}`,
+          canonicalUrl: isMetromat
+            ? 'https://www.npnewsmetro.com/metromat'
+            : `https://www.npnewsmetro.com/category/${effectiveCategory}`,
         },
         structuredData: generateWebsiteStructuredData('NP News Metro', 'https://www.npnewsmetro.com'),
       };
@@ -2317,6 +2354,7 @@ function AppContent() {
             onOpenNewsletter={() => setNewsletterOpen(true)}
             onNavigateHome={handleNavigateHome}
             onOpenAdmin={() => handleOpenAdmin('publishing')}
+            onSelectPost={handleSelectPost}
           />
 
           {/* GLOBAL SHELL 3: Primary Navigation */}
@@ -2332,11 +2370,14 @@ function AppContent() {
                 ? 'photos'
                 : currentTemplate === 'trending'
                 ? 'trending'
+                : isMetromatRoute
+                ? 'metromat'
                 : selectedCategory
             }
             onSelectCategory={handleSelectCategory}
             onNavigateTrending={handleNavigateTrending}
             onNavigatePhotos={handleNavigatePhotos}
+            onNavigateStatic={handleNavigateStatic}
           />
 
           {/* GLOBAL SHELL 4: Financial Markets Live Ticker */}
@@ -2403,6 +2444,7 @@ function AppContent() {
                   onNavigateHome={handleNavigateHome}
                   onSelectCategory={handleSelectCategory}
                   onSelectAuthor={handleSelectAuthor}
+                  onSearch={(q) => handleExecuteSearch(q)}
                   showCorrections={showCorrections}
                   showAds={showAds}
                 />
@@ -2451,7 +2493,7 @@ function AppContent() {
 
               {currentTemplate === 'gallery' && (
                 <PhotoGalleryTemplate
-                  gallery={selectedGallery}
+                  posts={publishedPosts}
                   onSelectPost={handleSelectPost}
                   onNavigateHome={handleNavigateHome}
                   onSelectCategory={handleSelectCategory}
@@ -2490,9 +2532,11 @@ function AppContent() {
               {currentTemplate === 'static' && (
                 <StaticInfoTemplate
                   initialPage={staticPage}
+                  posts={publishedPosts}
                   onNavigateHome={handleNavigateHome}
                   onSelectAuthor={handleSelectAuthor}
                   onNavigateCategory={handleSelectCategory}
+                  onSelectPost={handleSelectPost}
                 />
               )}
 
@@ -2559,6 +2603,11 @@ function AppContent() {
           <NewsletterModule
             isOpen={newsletterOpen}
             onClose={() => setNewsletterOpen(false)}
+          />
+
+          {/* Interactive Cookie Consent Banner & Preferences Modal */}
+          <CookieConsentBanner
+            onNavigateCookiePolicy={() => handleNavigateStatic('cookie-policy')}
           />
         </>
       )}

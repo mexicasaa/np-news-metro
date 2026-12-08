@@ -1,10 +1,11 @@
-import React from 'react';
-import { Clock, User, ShieldCheck, Flame, AlertCircle, Share2, ExternalLink } from 'lucide-react';
+import React, { useState } from 'react';
+import { Flame, ExternalLink, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
 import { WpPost } from '../types/wordpress';
-import { mockAuthors, getLocalizedPost, getLocalizedAuthor } from '../data/mockWpData';
+import { getLocalizedPost, getLocalizedAuthor } from '../data/mockWpData';
 import { ensurePostTranslated } from '../services/translationService';
 import { getStoredPosts } from '../utils/newsStorage';
 import { getArticleBySlug } from '../services/articleService';
+import { subscribeNewsletter } from '../services/subscriberService';
 import { handleImageError, getOptimizedImageUrl } from '../utils/imageFallback';
 import { ArticleHeader } from '../components/article/ArticleHeader';
 import { ArticleBody } from '../components/article/ArticleBody';
@@ -15,9 +16,7 @@ import { RelatedStoriesBlock } from '../components/article/RelatedStoriesBlock';
 import { RankingItem } from '../components/cards/RankingItem';
 import { AdSlot } from '../components/commercial/AdSlot';
 import { Breadcrumbs } from '../components/layout/Breadcrumbs';
-import { NewsletterModule } from '../components/common/NewsletterModule';
 import { useLanguage } from '../context/LanguageContext';
-import { getAuthorAvatarUrl } from '../utils/imageFallback';
 
 interface StandardArticleTemplateProps {
   post: WpPost;
@@ -25,9 +24,93 @@ interface StandardArticleTemplateProps {
   onNavigateHome: () => void;
   onSelectCategory: (category: string) => void;
   onSelectAuthor: (authorId: string) => void;
+  onSearch?: (query: string) => void;
   showCorrections?: boolean;
   showAds?: boolean;
 }
+
+const ArticleInlineNewsletterBox: React.FC = () => {
+  const { t, isHindi } = useLanguage();
+  const [email, setEmail] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [subscribed, setSubscribed] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleSubscribe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMsg(isHindi ? 'कृपया एक मान्य ईमेल पता दर्ज करें।' : 'Please enter a valid email address.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const res = await subscribeNewsletter(cleanEmail, ['daily']);
+      if (res && res.success) {
+        setSubscribed(true);
+      } else {
+        setErrorMsg(
+          res?.error ||
+            (isHindi ? 'सदस्यता दर्ज नहीं हो सकी। कृपया पुनः प्रयास करें।' : 'Unable to subscribe right now. Please try again.')
+        );
+      }
+    } catch {
+      setErrorMsg(isHindi ? 'नेटवर्क त्रुटि हुई।' : 'Network error. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="bg-primary-container text-white p-5 rounded-sm border border-slate-700">
+      <span className="text-[10px] uppercase font-bold text-secondary-gold tracking-widest block mb-1">
+        {isHindi ? 'एनपी न्यूज़ मेट्रो ब्रीफिंग' : 'NP News Metro Briefing'}
+      </span>
+      <h4 className="font-serif text-lg font-bold text-white leading-snug mb-2">
+        {isHindi ? 'कोई भी महत्वपूर्ण ख़बर न चूकें' : 'Never Miss a Developing Story'}
+      </h4>
+      <p className="text-xs text-slate-300 mb-3 leading-relaxed">
+        {isHindi
+          ? 'सुबह की मुख्य रिपोर्ट और ब्रेकिंग न्यूज़ बुलेटिन सीधे अपने ईमेल पर प्राप्त करें।'
+          : 'Get morning editorial briefings and breaking news bulletins directly in your inbox.'}
+      </p>
+
+      {subscribed ? (
+        <div className="p-3 bg-emerald-950/60 border border-emerald-500/40 rounded-sm text-xs text-emerald-200 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{isHindi ? `${email} सफलतापूर्वक पंजीकृत हुआ।` : `Subscribed ${email} to daily briefing.`}</span>
+        </div>
+      ) : (
+        <form onSubmit={handleSubscribe} className="space-y-2">
+          {errorMsg && (
+            <div className="p-2 bg-rose-950/70 border border-rose-500/40 rounded-sm text-[11px] text-rose-200 flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder={t.newsletterPlaceholder}
+            className="w-full px-3 py-2 bg-primary-dark/80 border border-slate-600 rounded-sm text-xs text-white placeholder-slate-400 focus:outline-hidden focus:border-secondary-gold"
+          />
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="w-full bg-secondary-gold hover:bg-secondary disabled:opacity-60 text-white py-2 text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+          >
+            {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>{isSubmitting ? (isHindi ? 'सहेजा जा रहा है...' : 'Subscribing...') : t.newsletterBtn}</span>
+          </button>
+        </form>
+      )}
+    </div>
+  );
+};
 
 export const StandardArticleTemplate: React.FC<StandardArticleTemplateProps> = ({
   post,
@@ -35,12 +118,11 @@ export const StandardArticleTemplate: React.FC<StandardArticleTemplateProps> = (
   onNavigateHome,
   onSelectCategory,
   onSelectAuthor,
+  onSearch,
   showCorrections = true,
   showAds = true,
 }) => {
-  if (!post) return null;
-  const { language, t, isHindi } = useLanguage();
-  const localized = getLocalizedPost(post, language);
+  const { language, isHindi } = useLanguage();
 
   // Ensure full post is translated dynamically into target language
   React.useEffect(() => {
@@ -61,9 +143,13 @@ export const StandardArticleTemplate: React.FC<StandardArticleTemplateProps> = (
       }).catch(() => {});
     }
   }, [post?.slug, post?.blocks?.[0]?.id, (post as any)?.content]);
+
+  if (!post) return null;
+
+  const localized = getLocalizedPost(post, language);
   const author = getLocalizedAuthor(post, language);
   const storedPosts = getStoredPosts();
-  const relatedPosts = storedPosts.filter((p) => p.id !== post.id && (p.category === post.category || p.tags?.some(t => post.tags?.includes(t))));
+  const relatedPosts = storedPosts.filter((p) => p.id !== post.id && (p.category === post.category || p.tags?.some((tag) => post.tags?.includes(tag))));
   const trendingRanking = [...storedPosts].sort((a, b) => (b.viewsCount || 0) - (a.viewsCount || 0)).slice(0, 5);
 
   return (
@@ -164,19 +250,28 @@ export const StandardArticleTemplate: React.FC<StandardArticleTemplateProps> = (
             )}
 
             {/* Tags / Topics Pill Bar */}
-            <div className="my-8 pt-6 border-t border-border-subtle flex items-center gap-2 flex-wrap text-xs">
-              <span className="font-bold text-ink uppercase tracking-wider text-[11px]">
-                {isHindi ? 'संबंधित विषय:' : 'Topics:'}
-              </span>
-              {post.tags.map((tag, idx) => (
-                <span
-                  key={idx}
-                  className="bg-surface-container hover:bg-surface-high text-ink px-2.5 py-1 rounded-sm border border-border-subtle transition-colors cursor-pointer"
-                >
-                  #{tag}
+            {Array.isArray(post.tags) && post.tags.length > 0 && (
+              <div className="my-8 pt-6 border-t border-border-subtle flex items-center gap-2 flex-wrap text-xs">
+                <span className="font-bold text-ink uppercase tracking-wider text-[11px]">
+                  {isHindi ? 'संबंधित विषय:' : 'Topics:'}
                 </span>
-              ))}
-            </div>
+                {post.tags.map((tag, idx) => (
+                  <a
+                    key={idx}
+                    href={`/search?q=${encodeURIComponent(tag)}`}
+                    onClick={(e) => {
+                      if (onSearch) {
+                        e.preventDefault();
+                        onSearch(tag);
+                      }
+                    }}
+                    className="bg-surface-container hover:bg-surface-high hover:text-primary text-ink px-2.5 py-1 rounded-sm border border-border-subtle transition-colors cursor-pointer"
+                  >
+                    #{tag}
+                  </a>
+                ))}
+              </div>
+            )}
 
             {/* Mobile / Responsive Most Read & Newsletter Block: Moves down below body on mobile */}
             <div className="block lg:hidden my-6 space-y-6">
@@ -202,25 +297,7 @@ export const StandardArticleTemplate: React.FC<StandardArticleTemplateProps> = (
                 </div>
               </div>
 
-              <div className="bg-primary-container text-white p-5 rounded-sm border border-slate-700">
-                <span className="text-[10px] uppercase font-bold text-secondary-gold tracking-widest block mb-1">
-                  {isHindi ? 'एनपी न्यूज़ मेट्रो ब्रीफिंग' : 'NP News Metro Briefing'}
-                </span>
-                <h4 className="font-serif text-lg font-bold text-white leading-snug mb-2">
-                  {isHindi ? 'कोई भी महत्वपूर्ण ख़बर न चूकें' : 'Never Miss a Developing Story'}
-                </h4>
-                <p className="text-xs text-slate-300 mb-4 leading-relaxed">
-                  {isHindi
-                    ? 'सुबह की खुफिया रिपोर्ट और ब्रेकिंग न्यूज़ बुलेटिन सीधे व्हाट्सएप या ईमेल पर प्राप्त करें।'
-                    : 'Get morning intelligence briefs and breaking news bulletins directly on WhatsApp or Email.'}
-                </p>
-                <button
-                  onClick={() => alert(isHindi ? 'न्यूज़लेटर सदस्यता फॉर्म खोला गया।' : 'Newsletter signup modal triggered.')}
-                  className="w-full bg-secondary-gold hover:bg-secondary text-white py-2 text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
-                >
-                  {t.newsletterBtn}
-                </button>
-              </div>
+              <ArticleInlineNewsletterBox />
             </div>
 
             {/* Author Biography Box */}
@@ -273,25 +350,7 @@ export const StandardArticleTemplate: React.FC<StandardArticleTemplateProps> = (
             </div>
 
             {/* Newsletter CTA Box in Sidebar */}
-            <div className="bg-primary-container text-white p-5 rounded-sm border border-slate-700">
-              <span className="text-[10px] uppercase font-bold text-secondary-gold tracking-widest block mb-1">
-                {isHindi ? 'एनपी न्यूज़ मेट्रो ब्रीफिंग' : 'NP News Metro Briefing'}
-              </span>
-              <h4 className="font-serif text-lg font-bold text-white leading-snug mb-2">
-                {isHindi ? 'कोई भी महत्वपूर्ण ख़बर न चूकें' : 'Never Miss a Developing Story'}
-              </h4>
-              <p className="text-xs text-slate-300 mb-4 leading-relaxed">
-                {isHindi
-                  ? 'सुबह की खुफिया रिपोर्ट और ब्रेकिंग न्यूज़ बुलेटिन सीधे व्हाट्सएप या ईमेल पर प्राप्त करें।'
-                  : 'Get morning intelligence briefs and breaking news bulletins directly on WhatsApp or Email.'}
-              </p>
-              <button
-                onClick={() => alert(isHindi ? 'न्यूज़लेटर सदस्यता फॉर्म खोला गया।' : 'Newsletter signup modal triggered.')}
-                className="w-full bg-secondary-gold hover:bg-secondary text-white py-2 text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
-              >
-                {t.newsletterBtn}
-              </button>
-            </div>
+            <ArticleInlineNewsletterBox />
 
             {/* Sidebar Lower Ad (Position 7: Article Lower Sidebar) */}
             {showAds && <AdSlot zone="A7" variant="card" />}

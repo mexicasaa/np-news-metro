@@ -1,57 +1,90 @@
 import React, { useState, useEffect } from 'react';
-import { Vote, CheckCircle2, BarChart2, ShieldCheck, Share2, Sparkles, MessageSquare } from 'lucide-react';
+import { Vote, CheckCircle2, BarChart2, Share2 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import { getFormattedTodayDate } from '../../i18n/translations';
 
 interface MetromatPollProps {
   onNavigateMetromat?: () => void;
   className?: string;
 }
 
+type VoteCountsMap = Record<number, number>;
+
+const DEFAULT_COUNTS: VoteCountsMap = { 1: 0, 2: 0, 3: 0 };
+
 export const MetromatPoll: React.FC<MetromatPollProps> = ({
   onNavigateMetromat,
   className = '',
 }) => {
-  const { isHindi } = useLanguage();
+  const { isHindi, language } = useLanguage();
 
+  const pollId = 'poll-urban-density-2026';
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [hasVoted, setHasVoted] = useState(false);
-  const [totalVotes, setTotalVotes] = useState(14820);
+  const [voteCounts, setVoteCounts] = useState<VoteCountsMap>(DEFAULT_COUNTS);
   const [copied, setCopied] = useState(false);
 
-  // Poll configuration
   const pollData = {
-    id: 'poll-urban-density-2026',
-    date: isHindi ? '27 अगस्त 2026' : 'August 27, 2026',
+    id: pollId,
+    date: getFormattedTodayDate(language, false),
     title: isHindi ? 'आज का मैट्रो मत' : "Today's Metromat Poll",
     badge: isHindi ? 'दैनिक जनमत' : 'Daily Public Pulse',
     question: isHindi
       ? 'क्या भारतीय महानगरों में अनियंत्रित ऊंची इमारतों और जल-बुनियादी ढांचे के संकट को रोकने के लिए नया राष्ट्रीय कानून जरूरी है?'
       : 'Should a comprehensive national statute be enacted to regulate urban high-density sprawl and prevent civic infrastructure collapse in Indian megacities?',
     options: [
-      { id: 1, textHi: 'हाँ, तुरंत सख्त कानून बने', textEn: 'Yes, strict statute is urgent', basePercent: 65, votes: 9633 },
-      { id: 2, textHi: 'नहीं, मौजूदा नियम पर्याप्त हैं', textEn: 'No, existing civic norms suffice', basePercent: 27, votes: 4001 },
-      { id: 3, textHi: 'कह नहीं सकते / निष्पक्ष', textEn: 'Undecided / Neutral', basePercent: 8, votes: 1186 },
+      { id: 1, textHi: 'हाँ, तुरंत सख्त कानून बने', textEn: 'Yes, strict statute is urgent' },
+      { id: 2, textHi: 'नहीं, मौजूदा नियम पर्याप्त हैं', textEn: 'No, existing civic norms suffice' },
+      { id: 3, textHi: 'कह नहीं सकते / निष्पक्ष', textEn: 'Undecided / Neutral' },
     ],
   };
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(`np_${pollData.id}`);
-      if (saved !== null) {
-        setSelectedOption(parseInt(saved, 10));
-        setHasVoted(true);
+      const savedChoice = localStorage.getItem(`np_${pollId}`);
+      const savedCountsRaw = localStorage.getItem(`np_${pollId}_counts`);
+      let parsedCounts: VoteCountsMap = { ...DEFAULT_COUNTS };
+      if (savedCountsRaw) {
+        const parsed = JSON.parse(savedCountsRaw);
+        if (parsed && typeof parsed === 'object') {
+          parsedCounts = {
+            1: Math.max(0, Number(parsed[1]) || 0),
+            2: Math.max(0, Number(parsed[2]) || 0),
+            3: Math.max(0, Number(parsed[3]) || 0),
+          };
+        }
       }
-    } catch (e) {}
+      if (savedChoice !== null) {
+        const opt = parseInt(savedChoice, 10);
+        if ([1, 2, 3].includes(opt)) {
+          if (parsedCounts[opt] === 0) parsedCounts[opt] = 1;
+          setSelectedOption(opt);
+          setHasVoted(true);
+        }
+      }
+      setVoteCounts(parsedCounts);
+    } catch {}
   }, []);
 
+  const totalVotes = (voteCounts[1] || 0) + (voteCounts[2] || 0) + (voteCounts[3] || 0);
+
   const handleVote = (optionId: number) => {
-    try {
-      localStorage.setItem(`np_${pollData.id}`, optionId.toString());
-    } catch (e) {}
-    setSelectedOption(optionId);
-    if (!hasVoted) {
-      setTotalVotes(prev => prev + 1);
+    const nextCounts: VoteCountsMap = { ...voteCounts };
+    if (selectedOption === optionId && hasVoted) {
+      return;
     }
+    if (selectedOption !== null && hasVoted && nextCounts[selectedOption] > 0) {
+      nextCounts[selectedOption] -= 1;
+    }
+    nextCounts[optionId] = (nextCounts[optionId] || 0) + 1;
+
+    try {
+      localStorage.setItem(`np_${pollId}`, optionId.toString());
+      localStorage.setItem(`np_${pollId}_counts`, JSON.stringify(nextCounts));
+    } catch {}
+
+    setVoteCounts(nextCounts);
+    setSelectedOption(optionId);
     setHasVoted(true);
   };
 
@@ -61,7 +94,7 @@ export const MetromatPoll: React.FC<MetromatPollProps> = ({
       ? `मैट्रो मत जनमत सर्वेक्षण: "${pollData.question}" - अपनी राय दर्ज करें:`
       : `Metromat Public Poll: "${pollData.question}" - Cast your vote:`;
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(`${text} ${url}`);
+      navigator.clipboard.writeText(`${text} ${url}`).catch(() => {});
       setCopied(true);
       setTimeout(() => setCopied(false), 2200);
     }
@@ -69,7 +102,6 @@ export const MetromatPoll: React.FC<MetromatPollProps> = ({
 
   return (
     <section className={`bg-gradient-to-br from-surface-lowest via-white to-amber-50/30 border-2 border-primary/25 rounded-xl p-5 sm:p-6 shadow-sm relative overflow-hidden ${className}`}>
-      {/* Editorial Decorative Watermark Accent */}
       <div className="absolute -right-8 -bottom-8 font-serif font-black text-7xl text-primary/5 select-none pointer-events-none uppercase tracking-widest">
         {isHindi ? 'मत' : 'Poll'}
       </div>
@@ -100,6 +132,7 @@ export const MetromatPoll: React.FC<MetromatPollProps> = ({
         </div>
 
         <button
+          type="button"
           onClick={handleShare}
           className="p-1.5 rounded text-ink-muted hover:text-primary hover:bg-surface-container transition-colors text-xs flex items-center gap-1 cursor-pointer"
           title="Share poll"
@@ -116,16 +149,17 @@ export const MetromatPoll: React.FC<MetromatPollProps> = ({
         {pollData.question}
       </h4>
 
-      {/* Voting Options & Live Results */}
+      {/* Voting Options & Honest Results */}
       <div className="space-y-2.5 mb-4">
         {pollData.options.map((opt) => {
           const isSelected = selectedOption === opt.id;
-          const currentVotes = opt.votes + (isSelected && !hasVoted ? 1 : 0);
-          const percent = Math.round((currentVotes / totalVotes) * 100);
+          const optVotes = voteCounts[opt.id] || 0;
+          const percent = totalVotes > 0 ? Math.round((optVotes / totalVotes) * 100) : 0;
 
           return (
             <button
               key={opt.id}
+              type="button"
               onClick={() => handleVote(opt.id)}
               className={`w-full text-left p-3 rounded-lg border transition-all relative overflow-hidden cursor-pointer ${
                 isSelected
@@ -133,7 +167,6 @@ export const MetromatPoll: React.FC<MetromatPollProps> = ({
                   : 'border-border-subtle bg-white hover:border-primary/40 hover:bg-surface-container/50'
               }`}
             >
-              {/* Animated Progress Bar when voted */}
               {hasVoted && (
                 <div
                   className={`absolute inset-y-0 left-0 transition-all duration-700 ease-out opacity-20 ${
@@ -170,13 +203,19 @@ export const MetromatPoll: React.FC<MetromatPollProps> = ({
         })}
       </div>
 
-      {/* Footer Info & Total Votes */}
+      {/* Footer Info & Honest Count */}
       <div className="flex items-center justify-between text-[11px] text-ink-muted pt-2 border-t border-border-subtle">
         <div className="flex items-center gap-1.5">
           <BarChart2 className="w-3.5 h-3.5 text-primary" />
           <span>
-            {isHindi ? 'कुल दर्ज मत:' : 'Total Votes:'}{' '}
-            <strong className="font-mono text-ink">{totalVotes.toLocaleString('en-IN')}</strong>
+            {hasVoted ? (
+              <>
+                {isHindi ? 'दर्ज प्रतिक्रियाएँ:' : 'Recorded Responses:'}{' '}
+                <strong className="font-mono text-ink">{totalVotes.toLocaleString('en-IN')}</strong>
+              </>
+            ) : (
+              <span>{isHindi ? 'अपना मत दर्ज करें' : 'Cast your vote below'}</span>
+            )}
           </span>
         </div>
 
@@ -192,15 +231,18 @@ export const MetromatPoll: React.FC<MetromatPollProps> = ({
         )}
       </div>
 
-      {/* Link to view all editorial columns */}
       {onNavigateMetromat && (
         <div className="mt-3 pt-2 text-center">
-          <button
-            onClick={onNavigateMetromat}
+          <a
+            href="/metromat"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigateMetromat();
+            }}
             className="text-[11px] font-bold text-primary hover:text-editorial-red transition-colors inline-flex items-center gap-1"
           >
             <span>{isHindi ? 'मैट्रो मत के सभी संपादकीय लेख देखें →' : 'View all Metromat Editorial Columns →'}</span>
-          </button>
+          </a>
         </div>
       )}
     </section>

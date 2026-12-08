@@ -31,12 +31,36 @@ const escapeXml = (unsafe: string): string => {
     .replace(/'/g, '&apos;');
 };
 
+const normalizeCategorySlug = (category?: string): string => {
+  const clean = String(category || 'india').toLowerCase().trim();
+  if (clean === 'economy') return 'business';
+  if (clean === 'metromat' || clean === 'metro-mat') return 'opinion';
+  return clean || 'india';
+};
+
+export const REAL_CATEGORY_SLUGS = [
+  'india', 'politics', 'social', 'opinion', 'business', 'lifestyle',
+  'crime', 'astrology', 'entertainment', 'sports', 'religion', 'technology', 'world'
+];
+
+export const HUB_SLUGS = ['latest', 'trending', 'videos', 'photos', 'metromat'];
+
+export const STATIC_SITEMAP_SLUGS = [
+  'about', 'contact', 'privacy', 'disclaimer', 'terms',
+  'ethics', 'editorial-team', 'corrections', 'advertise',
+  'cookie-policy', 'epaper'
+];
+
 /**
- * Filter articles to only indexable, published, public items
+ * Filter articles to only indexable, published, public items (excluding any mock items)
  */
 export const filterIndexableArticles = (articles: WpPost[]): WpPost[] => {
   const now = Date.now();
   return articles.filter((a) => {
+    if (!a || (a.id && String(a.id).startsWith('wp-'))) {
+      return false;
+    }
+
     // 1. Must have published status
     const status = (a as any).editorialStatus || (a as any).status || 'published';
     if (status === 'draft' || status === 'review' || status === 'scheduled' || status === 'archived') {
@@ -57,12 +81,31 @@ export const filterIndexableArticles = (articles: WpPost[]): WpPost[] => {
     }
 
     // 4. Must have valid non-draft slug and category
-    if (!a.slug || !a.category || a.slug === 'auto-draft' || a.slug.startsWith('auto-draft') || a.slug === 'draft') {
+    if (
+      !a.slug ||
+      !a.category ||
+      a.slug === 'auto-draft' ||
+      a.slug.startsWith('auto-draft') ||
+      a.slug === 'draft' ||
+      a.slug.includes('unauthorized') ||
+      a.title === 'Unauthorized Article Attempt'
+    ) {
       return false;
     }
 
     return true;
   });
+};
+
+const filterIndexableVideos = (videos: WpVideo[]): WpVideo[] => {
+  const mockIds = new Set(['vid-1', 'vid-2', 'vid-3', 'vid-4']);
+  return (videos || []).filter((v) =>
+    v &&
+    v.slug &&
+    v.slug !== 'inside-indias-semiconductor-revolution' &&
+    (!v.id || !mockIds.has(String(v.id))) &&
+    Boolean(v.videoUrl)
+  );
 };
 
 /**
@@ -91,6 +134,7 @@ export const generateSitemapXml = (
 ): string => {
   const baseUrl = getBaseSiteUrl();
   const indexableArticles = filterIndexableArticles(articles);
+  const indexableVideos = filterIndexableVideos(videos);
   const seenUrls = new Set<string>();
 
   let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<?xml-stylesheet type="text/xsl" href="/sitemap.xsl"?>\n`;
@@ -106,12 +150,24 @@ export const generateSitemapXml = (
   xml += `    <priority>1.0</priority>\n`;
   xml += `  </url>\n`;
 
-  // 2. Desks / Categories
-  const defaultCategorySlugs = [
-    'india', 'politics', 'business', 'technology', 'world', 
-    'sports', 'entertainment', 'lifestyle', 'opinion', 'videos', 'photos', 'latest'
-  ];
-  for (const slug of defaultCategorySlugs) {
+  // 1.5 Hub Pages
+  for (const hub of HUB_SLUGS) {
+    const hubUrl = `${baseUrl}/${hub}`;
+    if (!seenUrls.has(hubUrl)) {
+      seenUrls.add(hubUrl);
+      xml += `  <url>\n`;
+      xml += `    <loc>${hubUrl}</loc>\n`;
+      xml += `    <changefreq>hourly</changefreq>\n`;
+      xml += `    <priority>0.85</priority>\n`;
+      xml += `  </url>\n`;
+    }
+  }
+
+  // 2. Desks / Categories (13 canonical DB categories)
+  const categorySlugs = categories.length > 0
+    ? Array.from(new Set(categories.map((c) => normalizeCategorySlug(c.slug)).filter((s) => REAL_CATEGORY_SLUGS.includes(s))))
+    : REAL_CATEGORY_SLUGS;
+  for (const slug of categorySlugs) {
     const catUrl = `${baseUrl}/category/${slug}`;
     if (!seenUrls.has(catUrl)) {
       seenUrls.add(catUrl);
@@ -124,8 +180,7 @@ export const generateSitemapXml = (
   }
 
   // 2.5 Institutional & Policy Pages
-  const staticPages = ['about', 'contact', 'privacy', 'disclaimer', 'terms', 'ethics', 'editorial-team', 'corrections', 'advertise'];
-  for (const page of staticPages) {
+  for (const page of STATIC_SITEMAP_SLUGS) {
     const pageUrl = `${baseUrl}/${page}`;
     if (!seenUrls.has(pageUrl)) {
       seenUrls.add(pageUrl);
@@ -139,7 +194,8 @@ export const generateSitemapXml = (
 
   // 3. Published Articles (De-duplicated & validated)
   for (const article of indexableArticles) {
-    const articleUrl = `${baseUrl}/${escapeXml(article.category)}/${escapeXml(article.slug)}`;
+    const catSlug = normalizeCategorySlug(article.category);
+    const articleUrl = `${baseUrl}/${escapeXml(catSlug)}/${escapeXml(article.slug)}`;
     if (!seenUrls.has(articleUrl)) {
       seenUrls.add(articleUrl);
       const pubDate = article.publishedAt ? new Date(article.publishedAt).toISOString() : new Date().toISOString();
@@ -153,7 +209,7 @@ export const generateSitemapXml = (
   }
 
   // 4. Public Videos
-  for (const video of videos) {
+  for (const video of indexableVideos) {
     if (video.slug) {
       const videoUrl = `${baseUrl}/videos/${escapeXml(video.slug)}`;
       if (!seenUrls.has(videoUrl)) {
@@ -173,27 +229,34 @@ export const generateSitemapXml = (
 
 /**
  * 2. Google News XML Sitemap (/news-sitemap.xml)
+ * Strictly emits only articles published within the last 48 hours.
  */
 export const generateNewsSitemapXml = (articles: WpPost[]): string => {
   const baseUrl = getBaseSiteUrl();
   const indexableArticles = filterIndexableArticles(articles);
   const seenUrls = new Set<string>();
+  const nowMs = Date.now();
+  const twoDaysAgo = nowMs - 48 * 60 * 60 * 1000;
 
   let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
   xml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n`;
   xml += `        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n`;
 
-  // Include recent eligible news items (sorted newest first)
-  const sorted = [...indexableArticles].sort((a, b) => {
-    return new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime();
-  });
+  const recent = [...indexableArticles]
+    .filter((a) => {
+      const pubMs = new Date(a.publishedAt || 0).getTime();
+      return !isNaN(pubMs) && pubMs >= twoDaysAgo && pubMs <= nowMs + 60000;
+    })
+    .sort((a, b) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime());
 
-  for (const article of sorted) {
-    const articleUrl = `${baseUrl}/${escapeXml(article.category)}/${escapeXml(article.slug)}`;
+  for (const article of recent) {
+    const catSlug = normalizeCategorySlug(article.category);
+    const articleUrl = `${baseUrl}/${escapeXml(catSlug)}/${escapeXml(article.slug)}`;
     if (!seenUrls.has(articleUrl)) {
       seenUrls.add(articleUrl);
-      const pubDate = article.publishedAt ? new Date(article.publishedAt).toISOString() : new Date().toISOString();
-      const language = article.titleHi ? 'hi' : 'en';
+      const pubDate = new Date(article.publishedAt!).toISOString();
+      const headline = article.seoTitle || article.title;
+      const language = article.titleHi || /[\u0900-\u097F]/.test(headline) ? 'hi' : 'en';
 
       xml += `  <url>\n`;
       xml += `    <loc>${articleUrl}</loc>\n`;
@@ -203,7 +266,7 @@ export const generateNewsSitemapXml = (articles: WpPost[]): string => {
       xml += `        <news:language>${language}</news:language>\n`;
       xml += `      </news:publication>\n`;
       xml += `      <news:publication_date>${pubDate}</news:publication_date>\n`;
-      xml += `      <news:title>${escapeXml(article.seoTitle || article.title)}</news:title>\n`;
+      xml += `      <news:title>${escapeXml(headline)}</news:title>\n`;
       if (article.tags && article.tags.length > 0) {
         xml += `      <news:keywords>${escapeXml(article.tags.slice(0, 5).join(', '))}</news:keywords>\n`;
       }
@@ -230,7 +293,8 @@ export const generateImageSitemapXml = (articles: WpPost[]): string => {
   xml += `        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n`;
 
   for (const article of publishedWithImages) {
-    const articleUrl = `${baseUrl}/${escapeXml(article.category)}/${escapeXml(article.slug)}`;
+    const catSlug = normalizeCategorySlug(article.category);
+    const articleUrl = `${baseUrl}/${escapeXml(catSlug)}/${escapeXml(article.slug)}`;
     if (!seenUrls.has(articleUrl)) {
       seenUrls.add(articleUrl);
       xml += `  <url>\n`;
@@ -258,24 +322,26 @@ export const generateImageSitemapXml = (articles: WpPost[]): string => {
 export const generateVideoSitemapXml = (videos: WpVideo[]): string => {
   const baseUrl = getBaseSiteUrl();
   const seenUrls = new Set<string>();
+  const indexableVideos = filterIndexableVideos(videos);
 
   let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
   xml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n`;
   xml += `        xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">\n`;
 
-  for (const video of videos) {
+  for (const video of indexableVideos) {
     if (video.slug) {
       const videoUrl = `${baseUrl}/videos/${escapeXml(video.slug)}`;
       if (!seenUrls.has(videoUrl)) {
         seenUrls.add(videoUrl);
         const pubDate = video.publishedAt ? new Date(video.publishedAt).toISOString() : new Date().toISOString();
+        const playerLoc = video.videoUrl.includes('watch?v=') ? video.videoUrl.replace('watch?v=', 'embed/') : video.videoUrl;
         xml += `  <url>\n`;
         xml += `    <loc>${videoUrl}</loc>\n`;
         xml += `    <video:video>\n`;
         xml += `      <video:thumbnail_loc>${escapeXml(video.posterUrl || 'https://www.npnewsmetro.com/logo.png')}</video:thumbnail_loc>\n`;
         xml += `      <video:title>${escapeXml(video.title)}</video:title>\n`;
         xml += `      <video:description>${escapeXml(video.caption || video.title)}</video:description>\n`;
-        xml += `      <video:player_loc>${escapeXml(video.videoUrl)}</video:player_loc>\n`;
+        xml += `      <video:player_loc>${escapeXml(playerLoc)}</video:player_loc>\n`;
         xml += `      <video:publication_date>${pubDate}</video:publication_date>\n`;
         xml += `      <video:family_friendly>yes</video:family_friendly>\n`;
         xml += `    </video:video>\n`;
@@ -310,7 +376,8 @@ export const generateRssXml = (
   xml += `    <atom:link href="${baseUrl}/rss.xml" rel="self" type="application/rss+xml" />\n`;
 
   for (const article of indexableArticles) {
-    const link = `${baseUrl}/${escapeXml(article.category)}/${escapeXml(article.slug)}`;
+    const catSlug = normalizeCategorySlug(article.category);
+    const link = `${baseUrl}/${escapeXml(catSlug)}/${escapeXml(article.slug)}`;
     const pubDate = article.publishedAt ? new Date(article.publishedAt).toUTCString() : new Date().toUTCString();
 
     xml += `    <item>\n`;
@@ -320,8 +387,8 @@ export const generateRssXml = (
     xml += `      <pubDate>${pubDate}</pubDate>\n`;
     xml += `      <description>${escapeXml(article.dek || article.title)}</description>\n`;
     xml += `      <dc:creator>${escapeXml(article.customAuthor?.name || 'NP News Metro Desk')}</dc:creator>\n`;
-    if (article.category) {
-      xml += `      <category>${escapeXml(article.category.toUpperCase())}</category>\n`;
+    if (catSlug) {
+      xml += `      <category>${escapeXml(catSlug.toUpperCase())}</category>\n`;
     }
     xml += `    </item>\n`;
   }
@@ -389,11 +456,17 @@ export const getSitemapStats = async (): Promise<SitemapStats> => {
     ]);
 
     const indexableArticles = filterIndexableArticles(livePosts);
-    const defaultCategoriesCount = 12; // homepage + 12 categories
-    const mainCount = 1 + defaultCategoriesCount + indexableArticles.length + liveVideos.length;
-    const newsCount = indexableArticles.length;
+    const indexableVideos = filterIndexableVideos(liveVideos);
+    const nowMs = Date.now();
+    const twoDaysAgo = nowMs - 48 * 60 * 60 * 1000;
+    const recentNewsCount = indexableArticles.filter((a) => {
+      const pubMs = new Date(a.publishedAt || 0).getTime();
+      return !isNaN(pubMs) && pubMs >= twoDaysAgo && pubMs <= nowMs + 60000;
+    }).length;
+    const mainCount = 1 + HUB_SLUGS.length + REAL_CATEGORY_SLUGS.length + STATIC_SITEMAP_SLUGS.length + indexableArticles.length + indexableVideos.length;
+    const newsCount = recentNewsCount;
     const imageCount = indexableArticles.filter(a => a.featuredImage && a.featuredImage.startsWith('http')).length;
-    const videoCount = liveVideos.length;
+    const videoCount = indexableVideos.length;
 
     return {
       mainUrlCount: mainCount,

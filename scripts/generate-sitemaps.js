@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   fetchLiveArticles,
+  fetchLiveVideos,
   buildSitemapIndexXml,
   buildMainSitemapXml,
   buildNewsSitemapXml,
@@ -21,15 +22,18 @@ async function main() {
     fs.mkdirSync(publicDir, { recursive: true });
   }
 
-  console.log('Fetching live articles for static sitemap generation...');
-  const articles = await fetchLiveArticles();
-  console.log(`Generating sitemaps with ${articles.length} total articles...`);
+  console.log('Fetching live articles and videos for static sitemap generation...');
+  const [articles, videos] = await Promise.all([
+    fetchLiveArticles(),
+    fetchLiveVideos()
+  ]);
+  console.log(`Generating sitemaps with ${articles.length} live articles and ${videos.length} live videos...`);
 
   fs.writeFileSync(path.join(publicDir, 'sitemap_index.xml'), buildSitemapIndexXml(), 'utf-8');
-  fs.writeFileSync(path.join(publicDir, 'sitemap.xml'), buildMainSitemapXml(articles), 'utf-8');
+  fs.writeFileSync(path.join(publicDir, 'sitemap.xml'), buildMainSitemapXml(articles, videos), 'utf-8');
   fs.writeFileSync(path.join(publicDir, 'news-sitemap.xml'), buildNewsSitemapXml(articles), 'utf-8');
   fs.writeFileSync(path.join(publicDir, 'image-sitemap.xml'), buildImageSitemapXml(articles), 'utf-8');
-  fs.writeFileSync(path.join(publicDir, 'video-sitemap.xml'), buildVideoSitemapXml(), 'utf-8');
+  fs.writeFileSync(path.join(publicDir, 'video-sitemap.xml'), buildVideoSitemapXml(videos), 'utf-8');
   fs.writeFileSync(path.join(publicDir, 'rss.xml'), buildRssXml(articles), 'utf-8');
   fs.writeFileSync(path.join(publicDir, 'robots.txt'), buildRobotsTxt(), 'utf-8');
 
@@ -37,5 +41,5 @@ async function main() {
 }
 
 main().catch(err => {
-  console.warn('Warning during static sitemap generation (using committed fallback sitemaps):', err?.message || err);
+  console.warn('Warning during static sitemap generation:', err?.message || err);
 });

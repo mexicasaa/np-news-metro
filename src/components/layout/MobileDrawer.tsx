@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Search, ChevronRight, Newspaper, Mail, ShieldCheck, TrendingUp, Video, Camera, Globe, Languages } from 'lucide-react';
+import { X, Search, ChevronRight, Newspaper, TrendingUp, Video, Camera } from 'lucide-react';
 import { mockCategories } from '../../data/mockWpData';
 import { useLanguage } from '../../context/LanguageContext';
 import { LanguageSelector } from './LanguageSelector';
@@ -23,11 +23,14 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
   onNavigateTrending,
   onNavigatePhotos,
   onNavigateStatic,
-  onOpenAdmin,
 }) => {
-  const { language, setLanguage, t, isHindi } = useLanguage();
+  const { t, isHindi } = useLanguage();
 
   if (!isOpen) return null;
+
+  const drawerCategories = mockCategories.filter(
+    (cat) => cat.slug !== 'economy' && cat.slug !== 'videos' && cat.slug !== 'photos'
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex">
@@ -38,17 +41,26 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
       <div className="relative z-10 w-full max-w-sm bg-surface-lowest h-full shadow-2xl flex flex-col overflow-y-auto">
         {/* Drawer Header */}
         <div className="p-4 border-b border-border-subtle flex items-center justify-between bg-canvas">
-          <div className="cursor-pointer flex items-center py-0.5" onClick={() => { onSelectCategory('home'); onClose(); }}>
+          <a
+            href="/"
+            className="cursor-pointer flex items-center py-0.5"
+            onClick={(e) => {
+              e.preventDefault();
+              onSelectCategory('home');
+              onClose();
+            }}
+          >
             <img
               src="/logo.png"
               alt="NP NEWS METRO"
               className="h-8 sm:h-9 w-auto object-contain"
             />
-          </div>
+          </a>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="p-1.5 rounded-sm hover:bg-surface-container text-ink transition-colors"
+            className="p-1.5 rounded-sm hover:bg-surface-container text-ink transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -62,11 +74,12 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
         {/* Search Input Bar */}
         <div className="p-4 border-b border-border-subtle">
           <button
+            type="button"
             onClick={() => {
               onClose();
               onOpenSearch();
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-2.5 bg-surface-container rounded-sm border border-border-subtle text-xs text-ink-muted"
+            className="w-full flex items-center gap-2.5 px-3 py-2.5 bg-surface-container rounded-sm border border-border-subtle text-xs text-ink-muted cursor-pointer"
           >
             <Search className="w-4 h-4 text-primary" />
             <span>{t.searchPlaceholder}</span>
@@ -79,8 +92,10 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
             {isHindi ? 'संपादकीय अनुभाग' : 'Editorial Desks'}
           </p>
           <div className="space-y-0.5">
-            <button
-              onClick={() => {
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
                 onSelectCategory('home');
                 onClose();
               }}
@@ -88,10 +103,12 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
             >
               <span>{t.nav_home}</span>
               <ChevronRight className="w-4 h-4 text-ink-muted" />
-            </button>
+            </a>
 
-            <button
-              onClick={() => {
+            <a
+              href="/latest"
+              onClick={(e) => {
+                e.preventDefault();
                 onSelectCategory('latest');
                 onClose();
               }}
@@ -99,12 +116,14 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
             >
               <span>{t.latestNewsWire}</span>
               <span className="text-[10px] bg-editorial-red text-white px-1.5 py-0.5 rounded font-bold">24/7</span>
-            </button>
+            </a>
 
-            {mockCategories.map((cat) => (
-              <button
+            {drawerCategories.map((cat) => (
+              <a
                 key={cat.id}
-                onClick={() => {
+                href={`/category/${cat.slug}`}
+                onClick={(e) => {
+                  e.preventDefault();
                   onSelectCategory(cat.slug);
                   onClose();
                 }}
@@ -140,7 +159,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
                     : cat.name}
                 </span>
                 <ChevronRight className="w-4 h-4 text-ink-muted" />
-              </button>
+              </a>
             ))}
           </div>
 
@@ -149,8 +168,10 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
             <p className="text-[11px] font-bold uppercase tracking-wider text-ink-muted mb-2 px-2">
               {isHindi ? 'मल्टीमीडिया एवं विशेष' : 'Multimedia & Features'}
             </p>
-            <button
-              onClick={() => {
+            <a
+              href="/videos"
+              onClick={(e) => {
+                e.preventDefault();
                 onSelectCategory('videos');
                 onClose();
               }}
@@ -158,9 +179,11 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
             >
               <Video className="w-4 h-4 text-editorial-red" />
               <span>{t.nav_videos}</span>
-            </button>
-            <button
-              onClick={() => {
+            </a>
+            <a
+              href="/photos"
+              onClick={(e) => {
+                e.preventDefault();
                 onNavigatePhotos();
                 onClose();
               }}
@@ -168,9 +191,11 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
             >
               <Camera className="w-4 h-4 text-secondary-gold" />
               <span>{t.nav_photos}</span>
-            </button>
-            <button
-              onClick={() => {
+            </a>
+            <a
+              href="/trending"
+              onClick={(e) => {
+                e.preventDefault();
                 onNavigateTrending();
                 onClose();
               }}
@@ -178,17 +203,29 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
             >
               <TrendingUp className="w-4 h-4 text-editorial-red" />
               <span>{t.nav_trending}</span>
-            </button>
+            </a>
+            <a
+              href="/epaper"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateStatic('epaper');
+                onClose();
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-sm text-sm font-medium text-ink hover:bg-surface-container hover:text-primary transition-colors"
+            >
+              <Newspaper className="w-4 h-4 text-primary" />
+              <span>{t.epaper}</span>
+            </a>
           </div>
         </div>
 
         {/* Drawer Footer / Policy links */}
         <div className="p-4 bg-canvas border-t border-border-subtle text-xs space-y-2">
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-ink-secondary">
-            <button onClick={() => { onNavigateStatic('about'); onClose(); }} className="hover:underline">{isHindi ? 'हमारे बारे में' : 'About Us'}</button>
-            <button onClick={() => { onNavigateStatic('ethics'); onClose(); }} className="hover:underline">{t.factCheckDesk}</button>
-            <button onClick={() => { onNavigateStatic('corrections'); onClose(); }} className="hover:underline">{isHindi ? 'संशोधन नीति' : 'Corrections Policy'}</button>
-            <button onClick={() => { onNavigateStatic('contact'); onClose(); }} className="hover:underline">{t.contactUs}</button>
+            <a href="/about" onClick={(e) => { e.preventDefault(); onNavigateStatic('about'); onClose(); }} className="hover:underline">{isHindi ? 'हमारे बारे में' : 'About Us'}</a>
+            <a href="/ethics" onClick={(e) => { e.preventDefault(); onNavigateStatic('ethics'); onClose(); }} className="hover:underline">{t.factCheckDesk}</a>
+            <a href="/corrections" onClick={(e) => { e.preventDefault(); onNavigateStatic('corrections'); onClose(); }} className="hover:underline">{isHindi ? 'संशोधन नीति' : 'Corrections Policy'}</a>
+            <a href="/contact" onClick={(e) => { e.preventDefault(); onNavigateStatic('contact'); onClose(); }} className="hover:underline">{t.contactUs}</a>
           </div>
           <p className="text-[10px] text-ink-muted mt-2">
             {t.footerCopyright} {t.allRightsReserved}

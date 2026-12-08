@@ -16,27 +16,49 @@ export const AuthorBioBox: React.FC<AuthorBioBoxProps> = ({
 }) => {
   const { isHindi, language } = useLanguage();
   const localizedAuthor = getLocalizedAuthor(author, language);
+  const authorSlug = localizedAuthor.slug || localizedAuthor.id.replace(/^author-/, '');
+  const authorHref = `/author/${authorSlug}`;
+
+  const twitterHandle = author.social?.twitter?.replace(/^@/, '').trim();
+  const linkedinHandle = author.social?.linkedin?.trim();
+  const linkedinHref = linkedinHandle
+    ? (linkedinHandle.startsWith('http') ? linkedinHandle : `https://www.linkedin.com/in/${linkedinHandle}`)
+    : '';
+  const contactEmail = author.social?.email?.trim();
 
   return (
     <div className="my-10 p-6 bg-surface-lowest border border-border-subtle rounded-sm shadow-subtle flex flex-col sm:flex-row gap-5 items-start">
-      <img
-        src={getAuthorAvatarUrl(localizedAuthor.avatar)}
-        alt={localizedAuthor.name}
-        className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-border-subtle flex-shrink-0"
-        onError={handleAvatarError}
-      />
+      <a
+        href={authorHref}
+        onClick={(e) => {
+          e.preventDefault();
+          onViewAuthorProfile(localizedAuthor.id);
+        }}
+        className="flex-shrink-0"
+      >
+        <img
+          src={getAuthorAvatarUrl(localizedAuthor.avatar)}
+          alt={localizedAuthor.name}
+          className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-border-subtle"
+          onError={handleAvatarError}
+        />
+      </a>
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1 flex-wrap">
           <span className="text-[10px] uppercase font-bold text-ink-muted tracking-wider">
             {isHindi ? 'लेखक:' : 'Written by'}
           </span>
-          <h3
-            onClick={() => onViewAuthorProfile(localizedAuthor.id)}
-            className="font-serif text-lg font-bold text-ink hover:text-primary cursor-pointer transition-colors"
+          <a
+            href={authorHref}
+            onClick={(e) => {
+              e.preventDefault();
+              onViewAuthorProfile(localizedAuthor.id);
+            }}
+            className="font-serif text-lg font-bold text-ink hover:text-primary transition-colors"
           >
             {localizedAuthor.name}
-          </h3>
+          </a>
           {localizedAuthor.verified && (
             <span title={isHindi ? 'सत्यापित संपादकीय सदस्य' : 'Verified Editorial Staff'}>
               <ShieldCheck className="w-4 h-4 text-emerald-700" />
@@ -52,29 +74,52 @@ export const AuthorBioBox: React.FC<AuthorBioBoxProps> = ({
           {localizedAuthor.bio}
         </p>
 
-        <div className="flex items-center justify-between gap-3 pt-3 border-t border-border-subtle text-xs">
+        <div className="flex items-center justify-between gap-3 pt-3 border-t border-border-subtle text-xs flex-wrap">
           <div className="flex items-center gap-3 text-ink-muted">
-            {author.social.twitter && (
-              <span className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer">
+            {twitterHandle && (
+              <a
+                href={`https://twitter.com/${twitterHandle}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 hover:text-primary transition-colors"
+              >
                 <Twitter className="w-3.5 h-3.5" />
-                <span>@{author.social.twitter}</span>
-              </span>
+                <span>@{twitterHandle}</span>
+              </a>
             )}
-            {author.social.email && (
-              <span className="hidden sm:flex items-center gap-1 hover:text-primary transition-colors cursor-pointer">
+            {linkedinHref && (
+              <a
+                href={linkedinHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 hover:text-primary transition-colors"
+              >
+                <Linkedin className="w-3.5 h-3.5" />
+                <span>LinkedIn</span>
+              </a>
+            )}
+            {contactEmail && (
+              <a
+                href={`mailto:${contactEmail}`}
+                className="hidden sm:flex items-center gap-1 hover:text-primary transition-colors"
+              >
                 <Mail className="w-3.5 h-3.5" />
-                <span>{isHindi ? 'ईमेल भेजें' : 'Email Reporter'}</span>
-              </span>
+                <span>{isHindi ? 'ईमेल भेजें' : 'Email Desk'}</span>
+              </a>
             )}
           </div>
 
-          <button
-            onClick={() => onViewAuthorProfile(author.id)}
+          <a
+            href={authorHref}
+            onClick={(e) => {
+              e.preventDefault();
+              onViewAuthorProfile(author.id);
+            }}
             className="text-primary hover:text-primary-container font-semibold flex items-center gap-1 text-xs group"
           >
             <span>{isHindi ? 'इस लेखक के अन्य लेख' : 'More from this Journalist'}</span>
             <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-          </button>
+          </a>
         </div>
       </div>
     </div>

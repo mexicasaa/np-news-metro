@@ -67,7 +67,11 @@ export class AdRepository {
       if (!data.campaigns) return null;
 
       const campaign: any = data.campaigns;
-      // Placement is active; ensure campaign is not outside scheduling bounds
+      // Placement is active; ensure campaign itself is active and within scheduling bounds
+      if (campaign.status && campaign.status !== 'active') {
+        this.placementCache.set(zone, { data: null, timestamp: Date.now() });
+        return null;
+      }
       if (campaign.start_at && campaign.start_at > now) return null;
       if (campaign.end_at && campaign.end_at < now) return null;
 
@@ -316,7 +320,7 @@ export class AdRepository {
               .insert({
                 name: ad.advertiserName.trim(),
                 company: ad.advertiserName.trim(),
-                contact_email: 'commercial@npnewsmetro.com',
+                contact_email: 'editorial@npnewsmetro.in',
                 status: 'active',
               })
               .select('id')

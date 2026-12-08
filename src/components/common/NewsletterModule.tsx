@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Mail, CheckCircle2, Sparkles, Shield, X } from 'lucide-react';
+import { Mail, CheckCircle2, Sparkles, Shield, X, AlertCircle, Loader2 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { subscribeNewsletter } from '../../services/subscriberService';
 
@@ -16,14 +16,41 @@ export const NewsletterModule: React.FC<NewsletterModuleProps> = ({
 }) => {
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [frequency, setFrequency] = useState('daily');
   const { t, isHindi } = useLanguage();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (email) {
-      setSubscribed(true);
-      subscribeNewsletter(email, [frequency]).catch(() => {});
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMsg(isHindi ? 'कृपया एक मान्य ईमेल पता दर्ज करें।' : 'Please enter a valid email address.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const res = await subscribeNewsletter(cleanEmail, [frequency]);
+      if (res && res.success) {
+        setSubscribed(true);
+      } else {
+        setErrorMsg(
+          res?.error ||
+            (isHindi
+              ? 'अभी सदस्यता सहेजी नहीं जा सकी। कृपया पुनः प्रयास करें।'
+              : 'Could not complete your subscription right now. Please try again.')
+        );
+      }
+    } catch {
+      setErrorMsg(
+        isHindi
+          ? 'नेटवर्क त्रुटि हुई। कृपया थोड़ी देर बाद प्रयास करें।'
+          : 'Network error while subscribing. Please try again shortly.'
+      );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -31,8 +58,10 @@ export const NewsletterModule: React.FC<NewsletterModuleProps> = ({
     <div className="bg-surface-lowest border-2 border-primary p-6 sm:p-8 rounded-sm shadow-subtle relative">
       {onClose && !inline && (
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-3 right-3 p-1.5 hover:bg-surface-container rounded text-ink-muted"
+          aria-label={isHindi ? 'बंद करें' : 'Close'}
+          className="absolute top-3 right-3 p-1.5 hover:bg-surface-container rounded text-ink-muted cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -48,13 +77,14 @@ export const NewsletterModule: React.FC<NewsletterModuleProps> = ({
           </h3>
           <p className="text-xs sm:text-sm text-ink-secondary max-w-md mx-auto mb-4">
             {isHindi
-              ? `पुष्टिकरण ईमेल ${email} पर भेज दिया गया है। आपको कल सुबह 7:30 बजे अपना पहला समाचार पत्र प्राप्त होगा।`
-              : `A confirmation email has been sent to ${email}. You will receive your first editorial briefing tomorrow at 7:30 AM IST.`}
+              ? `पुष्टिकरण ${email} के लिए दर्ज कर लिया गया है। आपको कल सुबह 7:30 बजे अपना समाचार बुलेटिन प्राप्त होगा।`
+              : `Your subscription for ${email} is confirmed. You will receive your editorial briefing at 7:30 AM IST.`}
           </p>
           {onClose && (
             <button
+              type="button"
               onClick={onClose}
-              className="bg-primary text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider rounded-sm"
+              className="bg-primary text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider rounded-sm cursor-pointer"
             >
               {isHindi ? 'पढ़ना जारी रखें' : 'Continue Reading'}
             </button>
@@ -76,6 +106,13 @@ export const NewsletterModule: React.FC<NewsletterModuleProps> = ({
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {errorMsg && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-sm text-xs text-rose-800 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="email"
@@ -87,10 +124,15 @@ export const NewsletterModule: React.FC<NewsletterModuleProps> = ({
               />
               <button
                 type="submit"
-                className="bg-primary hover:bg-primary-container text-white px-6 py-2.5 text-xs font-bold uppercase tracking-wider rounded-sm transition-colors flex items-center justify-center gap-2 shadow-subtle flex-shrink-0"
+                disabled={isSubmitting}
+                className="bg-primary hover:bg-primary-container disabled:opacity-60 text-white px-6 py-2.5 text-xs font-bold uppercase tracking-wider rounded-sm transition-colors flex items-center justify-center gap-2 shadow-subtle flex-shrink-0 cursor-pointer"
               >
-                <Mail className="w-4 h-4 text-secondary-gold" />
-                <span>{t.newsletterBtn}</span>
+                {isSubmitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-secondary-gold" />
+                ) : (
+                  <Mail className="w-4 h-4 text-secondary-gold" />
+                )}
+                <span>{isSubmitting ? (isHindi ? 'सहेजा जा रहा है...' : 'Subscribing...') : t.newsletterBtn}</span>
               </button>
             </div>
 

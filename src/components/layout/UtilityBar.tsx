@@ -1,5 +1,5 @@
 import React from 'react';
-import { Calendar, CloudSun, Globe, Newspaper, Mail, ShieldCheck, Languages } from 'lucide-react';
+import { Calendar, Globe, Newspaper, Mail, ShieldCheck, MapPin } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { getFormattedTodayDate } from '../../i18n/translations';
 import { LanguageSelector } from './LanguageSelector';
@@ -17,9 +17,8 @@ export const UtilityBar: React.FC<UtilityBarProps> = ({
   currentEdition = 'National / New Delhi',
   onOpenNewsletter,
   onNavigate,
-  onOpenAdmin,
 }) => {
-  const { language, setLanguage, t, isHindi } = useLanguage();
+  const { language, t, isHindi } = useLanguage();
 
   return (
     <div className="bg-surface-lowest border-b border-border-subtle text-[11px] text-ink-secondary py-1.5 px-3 sm:px-4 font-sans">
@@ -54,13 +53,15 @@ export const UtilityBar: React.FC<UtilityBarProps> = ({
 
           <span className="hidden md:inline-block text-border-strong">•</span>
 
-          {/* Weather & AQI */}
+          {/* Edition Desk Badge (truthful, no fabricated weather/AQI) */}
           <span className="hidden md:flex items-center gap-1.5 text-ink-secondary">
-            <CloudSun className="w-3.5 h-3.5 text-amber-600" />
+            <MapPin className="w-3.5 h-3.5 text-primary" />
             <span className="font-medium">{t.weatherCity}</span>
-            <span className="bg-emerald-50 px-1.5 py-0.2 rounded-xs text-[10px] font-bold text-emerald-800 border border-emerald-200">
-              {t.aqiStatus}
-            </span>
+            {t.aqiStatus && (
+              <span className="bg-emerald-50 px-1.5 py-0.2 rounded-xs text-[10px] font-bold text-emerald-800 border border-emerald-200">
+                {t.aqiStatus}
+              </span>
+            )}
           </span>
         </div>
 
@@ -69,30 +70,43 @@ export const UtilityBar: React.FC<UtilityBarProps> = ({
           {/* Multilingual Selector */}
           <LanguageSelector variant="utility-bar" />
 
-          <button
-            onClick={() => onNavigate?.('static', { page: 'epaper' })}
+          <a
+            href="/epaper"
+            onClick={(e) => {
+              if (onNavigate) {
+                e.preventDefault();
+                onNavigate('static', { page: 'epaper' });
+              }
+            }}
             className="hidden lg:flex items-center gap-1 hover:text-primary transition-colors text-ink/70"
           >
             <Newspaper className="w-3.5 h-3.5 text-ink-muted" />
             <span>{t.epaper}</span>
-          </button>
+          </a>
 
           <button
+            type="button"
             onClick={onOpenNewsletter}
-            className="flex items-center gap-1 hover:text-primary transition-colors text-primary font-bold text-[11px]"
+            className="flex items-center gap-1 hover:text-primary transition-colors text-primary font-bold text-[11px] cursor-pointer"
           >
             <Mail className="w-3 h-3 text-primary" />
             <span className="hidden xs:inline">{t.morningBriefing}</span>
             <span className="xs:hidden">{isHindi ? 'ब्रीफिंग' : 'Briefing'}</span>
           </button>
 
-          <button
-            onClick={() => onNavigate?.('static', { page: 'ethics' })}
+          <a
+            href="/ethics"
+            onClick={(e) => {
+              if (onNavigate) {
+                e.preventDefault();
+                onNavigate('static', { page: 'ethics' });
+              }
+            }}
             className="hidden sm:flex items-center gap-1 hover:text-primary transition-colors text-ink/70"
           >
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
             <span>{t.factCheckDesk}</span>
-          </button>
+          </a>
         </div>
       </div>
     </div>

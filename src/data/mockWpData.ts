@@ -14,7 +14,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Technology & Architecture', 'Platform & Digital Systems', 'Media Strategy', 'Public Affairs'],
     social: {
-      email: 'umang.pandey@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-dr-neelima-pandey': {
@@ -30,7 +30,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Literature & Culture', 'Education & Ethics', 'Social Consciousness', 'Cultural Discourse'],
     social: {
-      email: 'dr.neelima.pandey@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-diwan-chand-arya': {
@@ -46,7 +46,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Governance & Policy', 'Public Affairs', 'Institutional Strategy'],
     social: {
-      email: 'dc.arya@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-raj-kumar-agarwal': {
@@ -62,7 +62,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Economic Policy', 'Enterprise Affairs', 'Ethical Standards'],
     social: {
-      email: 'rk.agarwal@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-krishna-nand-shastri': {
@@ -78,7 +78,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Financial Advisory', 'Legal Affairs & Law', 'Institutional Compliance', 'Ethics & Governance'],
     social: {
-      email: 'krishnanand.shastri@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-bholeshwar-upmanyu': {
@@ -94,7 +94,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Regional Affairs', 'Grassroots Journalism', 'Media Ethics & Heritage'],
     social: {
-      email: 'bholeshwar.upmanyu@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-neeraj-pandey': {
@@ -111,7 +111,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     beats: ['National Politics', 'Investigations', 'NCR & Regional Affairs'],
     social: {
       twitter: 'neeraj_npnews',
-      email: 'neeraj.pandey@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-chetan-sharma': {
@@ -127,7 +127,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Editorial Policy', 'Governance', 'Special Investigations'],
     social: {
-      email: 'chetan.sharma@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-bhawana-pandey': {
@@ -143,7 +143,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Social Media Strategy', 'Audience Growth', 'Digital Distribution'],
     social: {
-      email: 'bhawana.pandey@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-purnima-mishra': {
@@ -159,7 +159,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Public Policy', 'Social Affairs', 'Ground Reporting'],
     social: {
-      email: 'purnima.mishra@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-cl-tripathi': {
@@ -175,7 +175,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Political Affairs', 'Legislative Scrutiny', 'Ground Reporting'],
     social: {
-      email: 'cl.tripathi@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-laxmi-kant-mishra': {
@@ -191,7 +191,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['Civic Reporting', 'Regional News', 'Legal Affairs'],
     social: {
-      email: 'laxmikant.mishra@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-siddharth-varma': {
@@ -209,7 +209,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     social: {
       twitter: 'siddharth_np',
       linkedin: 'siddharth-varma-news',
-      email: 'siddharth.varma@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-1': {
@@ -226,7 +226,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     beats: ['National Politics', 'Investigations', 'NCR & Regional Affairs'],
     social: {
       twitter: 'neeraj_npnews',
-      email: 'neeraj.pandey@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-ananya-deshmukh': {
@@ -244,7 +244,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     social: {
       twitter: 'ananya_eco',
       linkedin: 'ananya-deshmukh',
-      email: 'ananya.deshmukh@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-2': {
@@ -260,7 +260,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['मानवीय व्यवहार व समाज', 'कृषि अर्थशास्त्र', 'पर्यावरण एवं ऊर्जा नीति'],
     social: {
-      email: 'deepak.goswami@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-3': {
@@ -275,7 +275,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     social: {
       twitter: 'rohansentech',
       linkedin: 'rohan-sen-tech',
-      email: 'rohan.sen@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-4': {
@@ -289,7 +289,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     beats: ['Urban Planning', 'Public Policy', 'Federalism'],
     social: {
       twitter: 'kr_nambiar_opinion',
-      email: 'kr.nambiar@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-5': {
@@ -304,7 +304,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     social: {
       twitter: 'meera_iyer_journo',
       linkedin: 'meera-iyer',
-      email: 'meera.iyer@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-deepak-goswami': {
@@ -317,7 +317,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     verified: true,
     beats: ['मानवीय व्यवहार व समाज', 'कृषि अर्थशास्त्र', 'पर्यावरण एवं ऊर्जा नीति'],
     social: {
-      email: 'dr.deepakgoswami@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
   'author-editorial': {
@@ -334,7 +334,7 @@ export const mockAuthors: Record<string, WpAuthor> = {
     beats: ['National Affairs', 'Policy & Governance', 'Breaking Dispatches', 'Editorial Standards'],
     social: {
       twitter: 'NPNewsMetro',
-      email: 'editor@npnewsmetro.com',
+      email: 'editorial@npnewsmetro.in',
     },
   },
 };

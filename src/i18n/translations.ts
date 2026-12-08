@@ -127,8 +127,8 @@ export const getFormattedTodayDate = (lang: Language = 'hi', isShort: boolean = 
 const baseTranslations: Record<Language, Partial<Translations>> = {
   en: {
     selectEdition: 'National / New Delhi',
-    weatherCity: 'New Delhi 31°C',
-    aqiStatus: 'AQI 84 (Moderate)',
+    weatherCity: 'New Delhi Edition',
+    aqiStatus: 'Verified Newsroom',
     epaper: 'e-Paper',
     morningBriefing: 'Morning Briefing',
     factCheckDesk: 'Fact-Check Desk',
@@ -207,7 +207,7 @@ const baseTranslations: Record<Language, Partial<Translations>> = {
     footerQuickLinks: 'Quick Links',
     footerCategories: 'News Categories',
     footerLegal: 'Legal & Standards',
-    footerCopyright: '© 2026 NP News Metro Media Pvt. Ltd.',
+    footerCopyright: '© 2026 NP News Metro Media Network Pvt. Ltd.',
     privacyPolicy: 'Privacy Policy',
     termsOfService: 'Terms of Service',
     contactUs: 'Contact Us',
@@ -218,8 +218,8 @@ const baseTranslations: Record<Language, Partial<Translations>> = {
 
   hi: {
     selectEdition: 'राष्ट्रीय / नई दिल्ली',
-    weatherCity: 'नई दिल्ली 31°C',
-    aqiStatus: 'AQI 84 (मध्यम)',
+    weatherCity: 'नई दिल्ली संस्करण',
+    aqiStatus: 'सत्यापित न्यूज़रूम',
     epaper: 'ई-पेपर',
     morningBriefing: 'दैनिक ब्रीफिंग',
     factCheckDesk: 'तथ्य-जांच डेस्क',
@@ -298,7 +298,7 @@ const baseTranslations: Record<Language, Partial<Translations>> = {
     footerQuickLinks: 'त्वरित लिंक',
     footerCategories: 'समाचार श्रेणियां',
     footerLegal: 'कानूनी एवं मानक',
-    footerCopyright: '© 2026 एनपी न्यूज़ मेट्रो मीडिया प्रा. लि.',
+    footerCopyright: '© 2026 एनपी न्यूज़ मेट्रो मीडिया नेटवर्क प्रा. लि.',
     privacyPolicy: 'गोपनीयता नीति',
     termsOfService: 'सेवा की शर्तें',
     contactUs: 'संपर्क करें',

@@ -32,13 +32,50 @@ export interface ExternalLinkCheckResult {
 }
 
 const SITE_ORIGIN = getSiteOrigin();
+const ENTITY_LEGAL_NAME = 'NP News Metro Media Network Pvt. Ltd.';
+const CANONICAL_EDITORIAL_EMAIL = 'editorial@npnewsmetro.in';
+
+export const normalizeSeoCategorySlug = (category?: string): string => {
+  const clean = String(category || 'india').toLowerCase().trim();
+  if (clean === 'economy') return 'business';
+  if (clean === 'metromat' || clean === 'metro-mat') return 'opinion';
+  return clean || 'india';
+};
+
+export const resolveCanonicalUrl = (
+  pathOrSlug: string,
+  siteUrl: string = 'https://www.npnewsmetro.com'
+): string => {
+  const base = siteUrl.replace(/\/+$/, '');
+  const clean = String(pathOrSlug || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (!clean) return `${base}/`;
+
+  if (clean === 'metromat' || clean === 'metro-mat' || clean === 'category/metromat' || clean === 'category/metro-mat') {
+    return `${base}/metromat`;
+  }
+  if (clean === 'opinion' || clean === 'category/opinion') {
+    return `${base}/category/opinion`;
+  }
+  if (clean === 'economy' || clean === 'category/economy') {
+    return `${base}/category/business`;
+  }
+  if (clean === 'cookies') {
+    return `${base}/cookie-policy`;
+  }
+  if (clean === 'e-paper') {
+    return `${base}/epaper`;
+  }
+
+  return `${base}/${clean}`;
+};
 
 export const generateArticleStructuredData = (
   post: WpPost,
   siteName: string = 'NP News Metro',
   siteUrl: string = SITE_ORIGIN
 ) => {
-  const canonicalUrl = `${siteUrl}/${post.category}/${post.slug}`;
+  const canonicalCategory = normalizeSeoCategorySlug(post.category);
+  const canonicalUrl = `${siteUrl}/${canonicalCategory}/${post.slug}`;
   const authorName = post.customAuthor?.name || 'NP News Metro Bureau';
   const authorRole = post.customAuthor?.role || 'Staff Journalist';
   let authorSlug = 'editorial';
@@ -86,7 +123,7 @@ export const generateArticleStructuredData = (
   }
   const absoluteImage = getAbsoluteImageUrl(post.featuredImage, siteUrl);
   const isHindi = !!(post.titleHi || /[\u0900-\u097F]/.test(post.title));
-  const categoryUpper = post.category?.toUpperCase() || 'NATIONAL';
+  const categoryUpper = canonicalCategory.toUpperCase() || 'NATIONAL';
 
   return {
     '@context': 'https://schema.org',
@@ -95,6 +132,8 @@ export const generateArticleStructuredData = (
         '@type': 'NewsMediaOrganization',
         '@id': `${siteUrl}/#organization`,
         name: siteName,
+        legalName: ENTITY_LEGAL_NAME,
+        email: CANONICAL_EDITORIAL_EMAIL,
         url: siteUrl,
         logo: {
           '@type': 'ImageObject',
@@ -151,7 +190,7 @@ export const generateArticleStructuredData = (
         '@id': `${canonicalUrl}#breadcrumb`,
         itemListElement: [
           { '@type': 'ListItem', position: 1, name: 'Home', item: siteUrl },
-          { '@type': 'ListItem', position: 2, name: categoryUpper, item: `${siteUrl}/category/${post.category}` },
+          { '@type': 'ListItem', position: 2, name: categoryUpper, item: `${siteUrl}/category/${canonicalCategory}` },
           { '@type': 'ListItem', position: 3, name: post.title, item: canonicalUrl },
         ],
       },
@@ -217,6 +256,8 @@ export const generateVideoStructuredData = (
         '@type': 'NewsMediaOrganization',
         '@id': `${siteUrl}/#organization`,
         name: siteName,
+        legalName: ENTITY_LEGAL_NAME,
+        email: CANONICAL_EDITORIAL_EMAIL,
         url: siteUrl,
         logo: {
           '@type': 'ImageObject',
@@ -254,6 +295,8 @@ export const generateWebsiteStructuredData = (
         '@type': 'NewsMediaOrganization',
         '@id': `${siteUrl}/#organization`,
         name: siteName,
+        legalName: ENTITY_LEGAL_NAME,
+        email: CANONICAL_EDITORIAL_EMAIL,
         url: siteUrl,
         logo: {
           '@type': 'ImageObject',
@@ -380,13 +423,16 @@ export const searchInternalLinks = (
         (p.tags && p.tags.some((t) => t.toLowerCase().includes(q)))
     )
     .slice(0, 8)
-    .map((p) => ({
-      id: p.id,
-      title: p.title,
-      slug: p.slug,
-      category: p.category,
-      url: `/${p.category}/${p.slug}`,
-    }));
+    .map((p) => {
+      const normalizedCat = normalizeSeoCategorySlug(p.category);
+      return {
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        category: normalizedCat,
+        url: `/${normalizedCat}/${p.slug}`,
+      };
+    });
 };
 
 export const checkExternalLinkStatus = async (

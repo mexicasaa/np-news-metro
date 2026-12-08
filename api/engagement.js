@@ -9,6 +9,50 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: { persistSession: false },
 });
 
+const contactRateMap = new Map();
+const CONTACT_RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+const CONTACT_RATE_MAX = 5;
+
+function sanitizePlainText(value, maxLen, allowNewlines = false) {
+  if (typeof value !== 'string') return '';
+  const withoutDangerous = value
+    .replace(/\r\n/g, '\n')
+    .replace(allowNewlines ? /[\x00-\x09\x0B\x0C\x0E-\x1F\x7F]/g : /[\x00-\x1F\x7F]/g, ' ')
+    .replace(/[<>]/g, '');
+  const normalized = allowNewlines
+    ? withoutDangerous.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n')
+    : withoutDangerous.replace(/\s+/g, ' ');
+  return normalized.trim().slice(0, maxLen + 1);
+}
+
+function isValidEmailAddress(email) {
+  if (typeof email !== 'string') return false;
+  const trimmed = email.trim();
+  if (!trimmed || trimmed.length > 180 || /[\r\n\s]/.test(trimmed)) return false;
+  return /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(trimmed);
+}
+
+function checkContactRateLimit(clientKey) {
+  const now = Date.now();
+  if (contactRateMap.size > 500) {
+    for (const [k, entry] of contactRateMap.entries()) {
+      if (now - entry.windowStart > CONTACT_RATE_WINDOW_MS) {
+        contactRateMap.delete(k);
+      }
+    }
+  }
+  const current = contactRateMap.get(clientKey);
+  if (!current || now - current.windowStart > CONTACT_RATE_WINDOW_MS) {
+    contactRateMap.set(clientKey, { count: 1, windowStart: now });
+    return true;
+  }
+  if (current.count >= CONTACT_RATE_MAX) {
+    return false;
+  }
+  current.count += 1;
+  return true;
+}
+
 const adWarmCache = new Map();
 const AD_CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 
@@ -129,17 +173,26 @@ export default async function handler(req, res) {
     return res.status(200).end();
   }
 
-  const action = req.query?.action || 'likes';
   const method = req.method;
 
   let body = {};
   if (typeof req.body === 'string') {
-    try {
-      body = JSON.parse(req.body);
-    } catch {}
-  } else {
-    body = req.body || {};
+    if (req.body.trim()) {
+      try {
+        body = JSON.parse(req.body);
+      } catch {
+        return res.status(400).json({ error: 'Invalid JSON request body' });
+      }
+    }
+  } else if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+    body = req.body;
   }
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    body = {};
+  }
+
+  const action = String(req.query?.action || body?.action || 'likes').trim().toLowerCase();
 
   // ==========================================
   // 1. LIKES HANDLER
@@ -539,6 +592,134 @@ export default async function handler(req, res) {
         error: err?.message || 'Translation failed',
       });
     }
+  }
+
+  // ==========================================
+  // 7. CONTACT FORM HANDLER
+  // ==========================================
+  if (action === 'contact') {
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (method !== 'POST') {
+      return res.status(405).json({ error: 'Method not allowed. Use POST.' });
+    }
+
+    // Honeypot check: automated bots filling hidden `website` field are rejected
+    if (typeof body.website === 'string' && body.website.trim().length > 0) {
+      return res.status(400).json({ error: 'Invalid submission detected.' });
+    }
+
+    const rawName = typeof body.name === 'string' ? body.name : '';
+    const rawEmail = typeof body.email === 'string' ? body.email : '';
+    const rawSubject = typeof body.subject === 'string' ? body.subject : '';
+    const rawMessage = typeof body.message === 'string' ? body.message : '';
+    const rawPhone = typeof body.phone === 'string' ? body.phone : '';
+    const rawDepartment = typeof body.department === 'string' ? body.department : (typeof body.desk === 'string' ? body.desk : '');
+
+    if (/[\r\n]/.test(rawEmail)) {
+      return res.status(400).json({ error: 'Invalid email address.' });
+    }
+
+    const name = sanitizePlainText(rawName, 120, false);
+    const email = rawEmail.trim().toLowerCase();
+    const subject = sanitizePlainText(rawSubject, 200, false);
+    const message = sanitizePlainText(rawMessage, 4000, true);
+    const phone = sanitizePlainText(rawPhone, 30, false);
+    const department = sanitizePlainText(rawDepartment, 100, false);
+
+    if (name.length < 2) {
+      return res.status(400).json({ error: 'Please enter your full name (minimum 2 characters).' });
+    }
+    if (name.length > 120) {
+      return res.status(400).json({ error: 'Name must be 120 characters or fewer.' });
+    }
+    if (!isValidEmailAddress(email)) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+    if (subject.length < 2) {
+      return res.status(400).json({ error: 'Please enter a subject (minimum 2 characters).' });
+    }
+    if (subject.length > 200) {
+      return res.status(400).json({ error: 'Subject must be 200 characters or fewer.' });
+    }
+    if (message.length < 5) {
+      return res.status(400).json({ error: 'Please enter your message (minimum 5 characters).' });
+    }
+    if (message.length > 4000) {
+      return res.status(400).json({ error: 'Message must be 4000 characters or fewer.' });
+    }
+    if (phone.length > 30) {
+      return res.status(400).json({ error: 'Phone number must be 30 characters or fewer.' });
+    }
+
+    const forwardedFor = req.headers?.['x-forwarded-for'] || req.headers?.['x-real-ip'] || '';
+    const clientIp = (typeof forwardedFor === 'string' ? forwardedFor.split(',')[0].trim() : '') || req.socket?.remoteAddress || 'anon';
+    if (!checkContactRateLimit(`${clientIp}:${email}`)) {
+      return res.status(429).json({ error: 'Too many inquiries sent recently. Please try again in a few minutes.' });
+    }
+
+    const referenceId = `cnt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+    try {
+      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      const dbClient = serviceKey
+        ? createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } })
+        : supabase;
+
+      const { error } = await dbClient
+        .from('contact_inquiries')
+        .insert([
+          {
+            name,
+            email,
+            subject,
+            message,
+            status: 'new',
+          },
+        ]);
+
+      if (error) {
+        console.warn('[Contact API] Failed to persist contact inquiry:', error.code || error.message);
+        return res.status(500).json({
+          ok: false,
+          error: 'Unable to save your inquiry right now. Please try again later.',
+        });
+      }
+    } catch (err) {
+      console.warn('[Contact API] Failed to persist contact inquiry:', err?.message || 'unknown');
+      return res.status(500).json({
+        ok: false,
+        error: 'Unable to save your inquiry right now. Please try again later.',
+      });
+    }
+
+    const webhookUrl = process.env.CONTACT_WEBHOOK_URL;
+    if (webhookUrl && /^https:\/\//i.test(webhookUrl)) {
+      try {
+        await fetch(webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: referenceId,
+            name,
+            email,
+            phone: phone || undefined,
+            department: department || undefined,
+            subject,
+            message,
+            receivedAt: new Date().toISOString(),
+          }),
+        });
+      } catch {}
+    }
+
+    return res.status(200).json({
+      ok: true,
+      id: referenceId,
+      referenceId,
+      persisted: true,
+      message: 'Thank you. Your inquiry has been received by the NP News Metro editorial desk.',
+    });
   }
 
   return res.status(400).json({ error: `Unknown action: ${action}` });

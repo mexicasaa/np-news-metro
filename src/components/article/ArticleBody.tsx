@@ -162,11 +162,11 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
     ];
   }
 
-  // Insert Inside Article Story ad (Zone A4) natively in reading flow between paragraphs
+  // Insert Inside Article Story ad (Zone A4) ONLY on substantive articles (>= 4 blocks, after index >= 2)
   let finalBlocks = activeBlocks;
   const hasExplicitAd = activeBlocks.some((b) => b.type === 'ad_slot');
-  if (showAds && !hasExplicitAd && activeBlocks.length >= 1) {
-    const insertIdx = Math.min(2, activeBlocks.length);
+  if (showAds && !hasExplicitAd && activeBlocks.length >= 4) {
+    const insertIdx = Math.max(3, Math.min(Math.floor(activeBlocks.length / 2), activeBlocks.length - 1));
     finalBlocks = [
       ...activeBlocks.slice(0, insertIdx),
       {

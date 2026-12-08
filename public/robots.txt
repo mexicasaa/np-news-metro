@@ -38,11 +38,17 @@ Allow: /
 User-agent: Pinterest
 Allow: /
 
-# Search Engine Primary Directives (Fast indexing, zero delay)
+# Search Engine & AdSense Primary Directives (Fast indexing, zero delay)
 User-agent: Googlebot
 Allow: /
 
 User-agent: Googlebot-News
+Allow: /
+
+User-agent: Mediapartners-Google
+Allow: /
+
+User-agent: AdsBot-Google
 Allow: /
 
 User-agent: Bingbot
