@@ -1,6 +1,6 @@
 {
   "framework": "vite",
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build && node -e \"require('fs').renameSync('dist/index.html', 'dist/app.html')\"",
   "outputDirectory": "dist",
   "redirects": [
     {
@@ -244,8 +244,12 @@
       "destination": "/api/share?slug=:slug"
     },
     {
+      "source": "/index.html",
+      "destination": "/app.html"
+    },
+    {
       "source": "/((?!api/|assets/|uploads/|.*\\..*).*)",
-      "destination": "/index.html"
+      "destination": "/app.html"
     }
   ],
   "headers": [
